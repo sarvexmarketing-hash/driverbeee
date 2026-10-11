@@ -1,9 +1,25 @@
-import { getServerSupabase } from './serverSupabase.ts';
 import { whatsappService } from './whatsapp.service.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  createApplicationInDb,
+  getApplicationByIdFromDb,
+  getApplicationByUserIdFromDb,
+  getAllApplicationsFromDb,
+  updateApplicationStatusInDb,
+  updateDocumentVerificationInDb,
+  logDocumentAccessInDb,
+  getDocumentByIdFromDb,
+} from '../database/mongodb/repositories/driverApplicationRepository.ts';
+import {
+  createDriverInDb,
+  updateDriverInDb,
+} from '../database/mongodb/repositories/driverRepository.ts';
+import { updateUserInDb } from '../database/mongodb/repositories/userRepository.ts';
+import type { DriverDoc } from '../database/mongodb/models.ts';
+import { getServerSupabase } from './serverSupabase.ts';
 
-// Local Fallback JSON Store when remote Supabase database has not run migration yet
+// Local Fallback JSON Store
 const FALLBACK_STORE_FILE = path.join(process.cwd(), '.driver_applications_fallback.json');
 
 export function readFallbackStore(): { applications: DBDriverApplication[]; documents: DBDriverDocument[] } {
@@ -23,7 +39,6 @@ export function writeFallbackStore(store: { applications: DBDriverApplication[];
     console.warn('[DriverBee Fallback Store] Failed to save fallback file:', err);
   }
 }
-
 
 export type ApplicationStatus =
   | 'PENDING'
@@ -108,7 +123,7 @@ export interface DBDocumentAccessLog {
 // ─── Driver Onboarding Service ───────────────────────────────────────────────
 
 /**
- * Creates or submits a new driver application.
+ * Creates or submits a new driver application in MongoDB.
  * Rejects submission if user already has an active pending or in-review application.
  */
 export async function submitDriverApplication(
@@ -135,39 +150,20 @@ export async function submitDriverApplication(
     return { success: false, error: 'At least one vehicle type selection is required' };
   }
 
-  const supabase = getServerSupabase();
-
-  // 1. Check for existing active application for this user
-  let existing: any = null;
-  try {
-    const { data: exData, error: checkErr } = await supabase
-      .from('driver_applications')
-      .select('id, status')
-      .eq('user_id', data.user_id)
-      .in('status', ['PENDING', 'UNDER_REVIEW', 'RESUBMISSION_REQUIRED'])
-      .maybeSingle();
-
-    if (!checkErr && exData) {
-      existing = exData;
-    }
-  } catch {}
-
-  if (!existing) {
-    const store = readFallbackStore();
-    existing = store.applications.find(
-      (a) => a.user_id === data.user_id && ['PENDING', 'UNDER_REVIEW', 'RESUBMISSION_REQUIRED'].includes(a.status)
-    );
-  }
-
-  if (existing) {
+  // 1. Check for existing active application in MongoDB
+  let existing = await getApplicationByUserIdFromDb(data.user_id);
+  if (existing && ['PENDING', 'UNDER_REVIEW', 'RESUBMISSION_REQUIRED'].includes(existing.status)) {
     return {
       success: false,
       error: `You already have an active application (${existing.status}). Please await administrative review or update required documents.`,
     };
   }
 
-  // 2. Insert new application
-  const insertPayload = {
+  // 2. Insert new application in MongoDB
+  const now = new Date().toISOString();
+  const id = `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const insertPayload: any = {
+    id,
     user_id: data.user_id,
     full_name: data.full_name.trim(),
     phone: data.phone.trim(),
@@ -187,40 +183,13 @@ export async function submitDriverApplication(
     emergency_contact: data.emergency_contact || null,
     availability_status: data.availability_status || 'AVAILABLE',
     status: 'PENDING' as const,
-    submitted_at: new Date().toISOString(),
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    submitted_at: now,
+    created_at: now,
+    updated_at: now,
+    documents: [],
   };
 
-  let createdApp: DBDriverApplication | null = null;
-  try {
-    const { data: dbApp, error: insertErr } = await supabase
-      .from('driver_applications')
-      .insert(insertPayload)
-      .select()
-      .single();
-
-    if (!insertErr && dbApp) {
-      createdApp = dbApp as DBDriverApplication;
-    } else {
-      console.warn('[DriverBee Onboarding] Supabase insert note:', insertErr?.message);
-    }
-  } catch (err: any) {
-    console.warn('[DriverBee Onboarding] Supabase connection note:', err?.message);
-  }
-
-  // Fallback store if remote Supabase schema is not yet migrated
-  if (!createdApp) {
-    const store = readFallbackStore();
-    const fallbackApp: DBDriverApplication = {
-      id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      ...insertPayload,
-      documents: [],
-    };
-    store.applications.unshift(fallbackApp);
-    writeFallbackStore(store);
-    createdApp = fallbackApp;
-  }
+  const createdApp = await createApplicationInDb(insertPayload);
 
   // 3. Dispatch WhatsApp Notification to Admin if configured
   try {
@@ -247,28 +216,21 @@ export async function submitDriverApplication(
     console.warn('[DriverBee Onboarding] WhatsApp admin alert notice:', notifyErr);
   }
 
-  return { success: true, application: createdApp as DBDriverApplication };
+  return { success: true, application: createdApp as any };
 }
 
 /**
- * Retrieves the latest application for the authenticated user, including attached documents.
+ * Retrieves the latest application for the authenticated user from MongoDB.
  */
 export async function getMyDriverApplication(
   userId: string
 ): Promise<DBDriverApplication | null> {
-  const supabase = getServerSupabase();
-
   try {
-    const { data: app, error } = await supabase
-      .from('driver_applications')
-      .select('*, documents:driver_documents(*)')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (!error && app) return app as DBDriverApplication;
-  } catch {}
+    const app = await getApplicationByUserIdFromDb(userId);
+    if (app) return app as any;
+  } catch (err) {
+    console.warn('[DriverBee Onboarding] getMyDriverApplication Mongo notice:', err);
+  }
 
   // Check fallback store
   const store = readFallbackStore();
@@ -282,49 +244,29 @@ export async function getMyDriverApplication(
 }
 
 /**
- * Retrieves all driver applications for administrative review with optional status filtering.
+ * Retrieves all driver applications for administrative review from MongoDB.
  */
 export async function getAdminDriverApplications(
   filterStatus?: ApplicationStatus | 'ALL'
 ): Promise<DBDriverApplication[]> {
-  const supabase = getServerSupabase();
-  let apps: DBDriverApplication[] = [];
-
   try {
-    let query = supabase
-      .from('driver_applications')
-      .select('*, documents:driver_documents(*)')
-      .order('created_at', { ascending: false });
-
-    if (filterStatus && filterStatus !== 'ALL') {
-      query = query.eq('status', filterStatus);
-    }
-
-    const { data, error } = await query;
-    if (!error && data) {
-      apps = data as DBDriverApplication[];
-    }
-  } catch {}
-
-  // Merge from fallback store (avoiding duplicates by id)
-  const store = readFallbackStore();
-  for (const fApp of store.applications) {
-    if (!apps.some((a) => a.id === fApp.id)) {
-      if (!filterStatus || filterStatus === 'ALL' || fApp.status === filterStatus) {
-        const matchingDocs = store.documents.filter((d) => d.driver_application_id === fApp.id);
-        if (matchingDocs.length > 0) {
-          fApp.documents = matchingDocs;
-        }
-        apps.push(fApp);
-      }
-    }
+    const apps = await getAllApplicationsFromDb(filterStatus || 'ALL');
+    if (apps && apps.length > 0) return apps as any;
+  } catch (err) {
+    console.warn('[DriverBee Onboarding] getAdminDriverApplications Mongo notice:', err);
   }
 
+  // Fallback store
+  const store = readFallbackStore();
+  const apps = store.applications.filter((a) => !filterStatus || filterStatus === 'ALL' || a.status === filterStatus);
+  for (const a of apps) {
+    a.documents = store.documents.filter((d) => d.driver_application_id === a.id);
+  }
   return apps;
 }
 
 /**
- * Updates an individual document's verification status (APPROVED, REJECTED, RESUBMISSION_REQUIRED).
+ * Updates an individual document's verification status in MongoDB.
  */
 export async function updateDocumentVerification(
   documentId: string,
@@ -332,52 +274,21 @@ export async function updateDocumentVerification(
   note?: string,
   adminId: string = 'admin'
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = getServerSupabase();
-  const now = new Date().toISOString();
-
-  let updated = false;
   try {
-    const { error } = await supabase
-      .from('driver_documents')
-      .update({
-        verification_status: status,
-        rejection_note: note || null,
-        verified_at: now,
-        verified_by: adminId,
-        updated_at: now,
-      })
-      .eq('id', documentId);
-    if (!error) updated = true;
-  } catch {}
+    await updateDocumentVerificationInDb(documentId, status, note, adminId);
+  } catch (err: any) {
+    console.warn('[DriverBee Onboarding] updateDocumentVerification Mongo notice:', err);
+  }
 
-  // Update in fallback store
+  // Update in fallback store as well
   const store = readFallbackStore();
   const doc = store.documents.find((d) => d.id === documentId);
   if (doc) {
     doc.verification_status = status;
     doc.rejection_note = note || null;
-    doc.verified_at = now;
+    doc.verified_at = new Date().toISOString();
     doc.verified_by = adminId;
-    doc.updated_at = now;
-    updated = true;
-  }
-
-  // Also check nested documents in store.applications
-  for (const a of store.applications) {
-    if (Array.isArray(a.documents)) {
-      const adoc = a.documents.find((d: any) => d.id === documentId);
-      if (adoc) {
-        adoc.verification_status = status;
-        adoc.rejection_note = note || null;
-        adoc.verified_at = now;
-        adoc.verified_by = adminId;
-        adoc.updated_at = now;
-        updated = true;
-      }
-    }
-  }
-
-  if (updated) {
+    doc.updated_at = new Date().toISOString();
     writeFallbackStore(store);
   }
 
@@ -385,43 +296,27 @@ export async function updateDocumentVerification(
 }
 
 /**
- * Approves a driver application:
+ * Approves a driver application in MongoDB:
  * 1. Checks application exists and is in a reviewable status.
  * 2. Enforces that all 3 mandatory documents (AADHAAR, PAN, DRIVING_LICENSE) are uploaded.
  * 3. Updates application status to APPROVED.
- * 4. Activates or inserts driver profile in `driver_profiles`.
- * 5. Updates user role in `profiles` to 'driver'.
+ * 4. Activates or inserts driver profile in MongoDB `drivers`.
+ * 5. Updates user role in MongoDB `users` to 'driver'.
  */
 export async function approveDriverApplication(
   applicationId: string,
   adminId: string = 'admin'
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = getServerSupabase();
   const now = new Date().toISOString();
 
-  // 1. Fetch application with all documents
-  let app: DBDriverApplication | null = null;
-  try {
-    const { data: dbApp, error: fetchErr } = await supabase
-      .from('driver_applications')
-      .select('*, documents:driver_documents(*)')
-      .eq('id', applicationId)
-      .maybeSingle();
-
-    if (!fetchErr && dbApp) {
-      app = dbApp as DBDriverApplication;
-    }
-  } catch {}
-
+  // 1. Fetch application with all documents from MongoDB
+  let app = await getApplicationByIdFromDb(applicationId);
   if (!app) {
     const store = readFallbackStore();
     const fApp = store.applications.find((a) => a.id === applicationId);
     if (fApp) {
-      const matchingDocs = store.documents.filter((d) => d.driver_application_id === fApp.id);
-      if (matchingDocs.length > 0) {
-        fApp.documents = matchingDocs;
-      }
-      app = fApp;
+      fApp.documents = store.documents.filter((d) => d.driver_application_id === fApp.id);
+      app = fApp as any;
     }
   }
 
@@ -441,73 +336,36 @@ export async function approveDriverApplication(
     };
   }
 
+  // 2. Update Application Status to APPROVED in MongoDB
+  await updateApplicationStatusInDb(applicationId, 'APPROVED', null, adminId);
 
-  // 2. Update Application Status to APPROVED
+  // 3. Create or update Driver Profile in MongoDB `drivers`
+  const driverDoc: DriverDoc = {
+    id: app.user_id,
+    name: app.full_name,
+    phone: app.phone,
+    area: app.service_areas || 'Warangal Operations',
+    badge: 'Verified Professional Driver',
+    rating: 5.0,
+    trips_count: 0,
+    is_on_duty: app.availability_status === 'AVAILABLE',
+    photo_url: null,
+    today_earnings: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  await createDriverInDb(driverDoc);
+
+  // 4. Update Profile Role to 'driver' in MongoDB `users`
+  await updateUserInDb(app.user_id, { role: 'driver' });
+
+  // 4b. Sync approval into authoritative PostgreSQL
   try {
-    await supabase
-      .from('driver_applications')
-      .update({
-        status: 'APPROVED',
-        reviewed_at: now,
-        reviewed_by: adminId,
-        updated_at: now,
-      })
-      .eq('id', applicationId);
-  } catch {}
-
-  const store = readFallbackStore();
-  const fApp = store.applications.find((a) => a.id === applicationId);
-  if (fApp) {
-    fApp.status = 'APPROVED';
-    fApp.reviewed_at = now;
-    fApp.reviewed_by = adminId;
-    fApp.updated_at = now;
-    if (Array.isArray(fApp.documents)) {
-      fApp.documents.forEach((d: any) => {
-        d.verification_status = 'APPROVED';
-        d.verified_at = now;
-        d.verified_by = adminId;
-      });
-    }
-    for (const d of store.documents) {
-      if (d.driver_application_id === applicationId) {
-        d.verification_status = 'APPROVED';
-        d.verified_at = now;
-        d.verified_by = adminId;
-      }
-    }
-    writeFallbackStore(store);
+    const { approveDriverOnboarding } = await import('../database/postgres/repositories/driverVerificationRepository.ts');
+    await approveDriverOnboarding(app.user_id, adminId);
+  } catch (pgApproveErr: any) {
+    console.warn('[DriverBee Onboarding] PostgreSQL approveDriverOnboarding notice:', pgApproveErr.message);
   }
-
-  // 3. Update or Upsert in driver_profiles
-  try {
-    await supabase.from('driver_profiles').upsert(
-      {
-        id: app.user_id,
-        badge: 'Verified Professional Driver',
-        rating: 5.0,
-        trips_count: 0,
-        is_on_duty: app.availability_status === 'AVAILABLE',
-        area: app.service_areas || 'Warangal Operations',
-        today_earnings: 0,
-        created_at: now,
-      },
-      { onConflict: 'id' }
-    );
-  } catch (driverErr) {
-    console.warn('[DriverBee Onboarding] driver_profiles update notice:', driverErr);
-  }
-
-  // 4. Update Profile Role to 'driver'
-  try {
-    await supabase
-      .from('profiles')
-      .update({
-        role: 'driver',
-        updated_at: now,
-      })
-      .eq('id', app.user_id);
-  } catch {}
 
   // 5. Send Notification to Driver
   try {
@@ -532,7 +390,7 @@ export async function approveDriverApplication(
 }
 
 /**
- * Rejects a driver application with mandatory reason.
+ * Rejects a driver application with mandatory reason in MongoDB.
  */
 export async function rejectDriverApplication(
   applicationId: string,
@@ -543,43 +401,18 @@ export async function rejectDriverApplication(
     return { success: false, error: 'A specific rejection reason is required.' };
   }
 
-  const supabase = getServerSupabase();
-  const now = new Date().toISOString();
+  const updated = await updateApplicationStatusInDb(applicationId, 'REJECTED', reason.trim(), adminId);
 
-  let phone = '';
-  let fullName = '';
+  let phone = updated?.phone;
+  let fullName = updated?.full_name;
 
-  try {
-    const { data: app } = await supabase
-      .from('driver_applications')
-      .update({
-        status: 'REJECTED',
-        rejection_reason: reason.trim(),
-        reviewed_at: now,
-        reviewed_by: adminId,
-        updated_at: now,
-      })
-      .eq('id', applicationId)
-      .select()
-      .maybeSingle();
-
-    if (app) {
-      phone = app.phone;
-      fullName = app.full_name;
+  if (!phone) {
+    const store = readFallbackStore();
+    const fApp = store.applications.find((a) => a.id === applicationId);
+    if (fApp) {
+      phone = fApp.phone;
+      fullName = fApp.full_name;
     }
-  } catch {}
-
-  const store = readFallbackStore();
-  const fApp = store.applications.find((a) => a.id === applicationId);
-  if (fApp) {
-    fApp.status = 'REJECTED';
-    fApp.rejection_reason = reason.trim();
-    fApp.reviewed_at = now;
-    fApp.reviewed_by = adminId;
-    fApp.updated_at = now;
-    writeFallbackStore(store);
-    phone = phone || fApp.phone;
-    fullName = fullName || fApp.full_name;
   }
 
   // Notify Applicant
@@ -588,7 +421,7 @@ export async function rejectDriverApplication(
       const msg = [
         '❌ *DriverBee Application Update*',
         '',
-        `Dear ${fullName},`,
+        `Dear ${fullName || 'Driver'},`,
         'Your DriverBee driver application was reviewed, but could not be approved at this time.',
         '',
         `*Reason:* ${reason.trim()}`,
@@ -603,7 +436,7 @@ export async function rejectDriverApplication(
 }
 
 /**
- * Requests resubmission of specific documents.
+ * Requests resubmission of specific documents in MongoDB.
  */
 export async function requestResubmission(
   applicationId: string,
@@ -614,43 +447,18 @@ export async function requestResubmission(
     return { success: false, error: 'Resubmission instructions note is required.' };
   }
 
-  const supabase = getServerSupabase();
-  const now = new Date().toISOString();
+  const updated = await updateApplicationStatusInDb(applicationId, 'RESUBMISSION_REQUIRED', note.trim(), adminId);
 
-  let phone = '';
-  let fullName = '';
+  let phone = updated?.phone;
+  let fullName = updated?.full_name;
 
-  try {
-    const { data: app } = await supabase
-      .from('driver_applications')
-      .update({
-        status: 'RESUBMISSION_REQUIRED',
-        rejection_reason: note.trim(),
-        reviewed_at: now,
-        reviewed_by: adminId,
-        updated_at: now,
-      })
-      .eq('id', applicationId)
-      .select()
-      .maybeSingle();
-
-    if (app) {
-      phone = app.phone;
-      fullName = app.full_name;
+  if (!phone) {
+    const store = readFallbackStore();
+    const fApp = store.applications.find((a) => a.id === applicationId);
+    if (fApp) {
+      phone = fApp.phone;
+      fullName = fApp.full_name;
     }
-  } catch {}
-
-  const store = readFallbackStore();
-  const fApp = store.applications.find((a) => a.id === applicationId);
-  if (fApp) {
-    fApp.status = 'RESUBMISSION_REQUIRED';
-    fApp.rejection_reason = note.trim();
-    fApp.reviewed_at = now;
-    fApp.reviewed_by = adminId;
-    fApp.updated_at = now;
-    writeFallbackStore(store);
-    phone = phone || fApp.phone;
-    fullName = fullName || fApp.full_name;
   }
 
   // Notify Applicant
@@ -659,7 +467,7 @@ export async function requestResubmission(
       const msg = [
         '⚠️ *DriverBee Document Resubmission Required*',
         '',
-        `Dear ${fullName},`,
+        `Dear ${fullName || 'Driver'},`,
         'Your driver application requires updated documents before it can be approved.',
         '',
         `*Admin Note:* ${note.trim()}`,
@@ -674,7 +482,7 @@ export async function requestResubmission(
 }
 
 /**
- * Logs document access and returns a secure, short-lived signed URL for admin document review.
+ * Logs document access in MongoDB and returns a secure signed or stored URL.
  */
 export async function getSecureDocumentViewUrl(
   documentId: string,
@@ -682,52 +490,39 @@ export async function getSecureDocumentViewUrl(
   ipAddress?: string,
   userAgent?: string
 ): Promise<{ signedUrl?: string; error?: string }> {
-  const supabase = getServerSupabase();
+  const doc = await getDocumentByIdFromDb(documentId);
 
-  // 1. Check database first
-  try {
-    const { data: doc } = await supabase
-      .from('driver_documents')
-      .select('*')
-      .eq('id', documentId)
-      .maybeSingle();
+  if (doc) {
+    await logDocumentAccessInDb(adminId, documentId, 'VIEW', ipAddress, userAgent);
 
-    if (doc) {
-      // Audit log
-      try {
-        await supabase.from('document_access_logs').insert({
-          admin_user_id: adminId || 'admin',
-          document_id: documentId,
-          action: 'VIEW',
-          ip_address: ipAddress || 'unknown',
-          user_agent: userAgent || 'unknown',
-          accessed_at: new Date().toISOString(),
-        });
-      } catch {}
-
+    if (doc.signed_url) {
+      return { signedUrl: doc.signed_url };
+    }
+    if (doc.thumbnail_url) {
+      return { signedUrl: doc.thumbnail_url };
+    }
+    // If Supabase Storage was used
+    try {
+      const supabase = getServerSupabase();
       const { data: signed, error: signErr } = await supabase.storage
         .from('driver-documents')
         .createSignedUrl(doc.storage_path, 300);
-
       if (!signErr && signed?.signedUrl) {
         return { signedUrl: signed.signedUrl };
       }
-      if (doc.storage_path) {
-        return { signedUrl: `/api/driver-documents/stream?path=${encodeURIComponent(doc.storage_path)}` };
-      }
-    }
-  } catch {}
+    } catch {}
 
-  // 2. Check fallback store
-  const store = readFallbackStore();
-  const doc = store.documents.find((d) => d.id === documentId);
-  if (doc) {
-    if (doc.signed_url || doc.thumbnail_url) {
-      return { signedUrl: doc.signed_url || doc.thumbnail_url };
+    if (doc.storage_path) {
+      return { signedUrl: `/api/driver-documents/stream?path=${encodeURIComponent(doc.storage_path)}` };
     }
-    return { signedUrl: `/api/driver-documents/stream?path=${encodeURIComponent(doc.storage_path)}` };
+  }
+
+  // Fallback store
+  const store = readFallbackStore();
+  const fDoc = store.documents.find((d) => d.id === documentId);
+  if (fDoc) {
+    return { signedUrl: fDoc.signed_url || fDoc.thumbnail_url || fDoc.storage_path };
   }
 
   return { error: 'Document not found' };
 }
-

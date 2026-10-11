@@ -1878,15 +1878,12 @@ export const AdminDashboard: React.FC = () => {
         }
       }
 
-      // 3. Supabase storage fallback
-      if (supabase && doc.storage_path) {
-        const { data } = await supabase.storage.from('driver-documents').createSignedUrl(doc.storage_path, 300);
-        if (data?.signedUrl) {
-          setViewingDocUrl(data.signedUrl);
-          setViewingDocTitle(`${doc.document_type.replace(/_/g, ' ')} Document`);
-          setIsViewingDocModalOpen(true);
-          return;
-        }
+      // 3. Document stream fallback
+      if (doc.storage_path) {
+        setViewingDocUrl(`/api/driver-documents/stream?path=${encodeURIComponent(doc.storage_path)}`);
+        setViewingDocTitle(`${doc.document_type.replace(/_/g, ' ')} Document`);
+        setIsViewingDocModalOpen(true);
+        return;
       }
       alert('Could not generate secure view link. Check permissions or network.');
     } catch (err: any) {

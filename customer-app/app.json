@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "DriverBee",
+    "slug": "driverbee-customer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "driverbee",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070B14"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.driverbee.customer",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "DriverBee requires location access to find your pickup address and match nearby drivers.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "DriverBee requires location access to update driver trip tracking.",
+        "NSCameraUsageDescription": "DriverBee requires camera access to allow updating profile pictures.",
+        "NSPhotoLibraryUsageDescription": "DriverBee requires photo access to allow uploading profile pictures."
+      }
+    },
+    "android": {
+      "package": "com.driverbee.customer",
+      "adaptiveIcon": {
+        "backgroundColor": "#070B14",
+        "foregroundImage": "./assets/icon.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "INTERNET",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

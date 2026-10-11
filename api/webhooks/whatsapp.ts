@@ -7,7 +7,14 @@ import {
   normalizePhoneNumber,
   whatsappService,
 } from '../../src/services/whatsapp.service.ts';
-import { getServerSupabase } from '../../src/services/serverSupabase.ts';
+import {
+  getBookingByIdFromDb,
+  updateBookingInDb,
+} from '../../src/database/mongodb/repositories/bookingRepository.ts';
+import {
+  logWhatsAppNotificationInDb,
+  getWhatsAppNotificationByProviderId,
+} from '../../src/database/mongodb/repositories/whatsappNotificationRepository.ts';
 
 export interface WebhookProcessResult {
   statusCode: number;
@@ -76,7 +83,6 @@ export async function processWhatsAppWebhook(
 
     // B. Parse incoming messages from Meta WhatsApp payload
     const entries = body?.entry || [];
-    const supabase = getServerSupabase();
 
     for (const entry of entries) {
       const changes = entry?.changes || [];
@@ -98,12 +104,7 @@ export async function processWhatsAppWebhook(
           // C. Idempotency check: Have we processed this provider_message_id already?
           if (messageId) {
             try {
-              const { data: existing } = await supabase
-                .from('whatsapp_notifications')
-                .select('id, status')
-                .eq('provider_message_id', messageId)
-                .maybeSingle();
-
+              const existing = await getWhatsAppNotificationByProviderId(messageId);
               if (existing) {
                 console.log(`[DriverBee WhatsApp Webhook] Duplicate event detected for ${messageId}, skipping.`);
                 continue;
@@ -118,8 +119,8 @@ export async function processWhatsAppWebhook(
           if (!isAuthorized) {
             console.warn(`[DriverBee WhatsApp Security] UNAUTHORIZED WhatsApp action attempt from: +${from}`);
             
-            // Log security event in notifications table
-            await supabase.from('whatsapp_notifications').insert({
+            // Log security event in notifications collection in MongoDB
+            await logWhatsAppNotificationInDb({
               recipient_phone: from,
               message_type: 'incoming_action',
               provider_message_id: messageId,
@@ -180,12 +181,13 @@ export async function processWhatsAppWebhook(
 
           console.log(`[DriverBee WhatsApp Webhook] Action parsed: ${action} for Booking: ${bookingId} by Admin: ${from}`);
 
-          // F. Retrieve Booking from Database
-          const { data: booking, error: fetchErr } = await supabase
-            .from('bookings')
-            .select('*')
-            .eq('id', bookingId)
-            .maybeSingle();
+          // F. Retrieve Booking from MongoDB
+          let booking: any = null;
+          try {
+            booking = await getBookingByIdFromDb(bookingId);
+          } catch (fetchErr) {
+            console.warn(`[DriverBee WhatsApp Webhook] DB error finding booking ${bookingId}:`, fetchErr);
+          }
 
           if (fetchErr || !booking) {
             console.warn(`[DriverBee WhatsApp Webhook] Booking not found in database: ${bookingId}`);
@@ -264,14 +266,9 @@ export async function processWhatsAppWebhook(
             };
           }
 
-          const { error: updateErr } = await supabase
-            .from('bookings')
-            .update(updatePayload)
-            .eq('id', bookingId)
-            .eq('status', 'pending'); // Ensure optimistic concurrency lock
-
-          if (updateErr) {
-            console.error(`[DriverBee WhatsApp Webhook] Database update error for ${bookingId}:`, updateErr);
+          const updated = await updateBookingInDb(bookingId, updatePayload);
+          if (!updated) {
+            console.error(`[DriverBee WhatsApp Webhook] Database update error for ${bookingId}`);
             continue;
           }
 
@@ -296,8 +293,8 @@ export async function processWhatsAppWebhook(
             action === 'ACCEPT' ? 'accepted' : 'rejected'
           ).catch((err) => console.warn('[DriverBee WhatsApp] Customer status alert warning:', err));
 
-          // K. Record In Notifications Audit Table
-          await supabase.from('whatsapp_notifications').insert({
+          // K. Record In Notifications Audit in MongoDB
+          await logWhatsAppNotificationInDb({
             booking_id: bookingId,
             recipient_phone: from,
             message_type: 'incoming_action',

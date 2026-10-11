@@ -54,115 +54,85 @@ export default async function handler(req: any, res: any) {
     const storagePath = generateSecureStoragePath(applicationId, documentType, false);
     const thumbnailPath = generateSecureStoragePath(applicationId, documentType, true);
 
-    const supabase = getServerSupabase();
-
-    // 4. Upload optimized files to Private Bucket 'driver-documents'
-    const uploadVerify = await supabase.storage
-      .from('driver-documents')
-      .upload(storagePath, optimized.verificationBuffer, {
-        contentType: 'image/jpeg',
-        upsert: true,
-      });
-
-    if (uploadVerify.error) {
-      console.warn('[DriverBee Storage] Verification upload fallback notice:', uploadVerify.error.message);
+    // 4. Save to local persistent storage (uploads directory)
+    try {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const localTargetDir = path.join(process.cwd(), 'uploads', path.dirname(storagePath));
+      if (!fs.existsSync(localTargetDir)) {
+        fs.mkdirSync(localTargetDir, { recursive: true });
+      }
+      fs.writeFileSync(path.join(process.cwd(), 'uploads', storagePath), optimized.verificationBuffer);
+      fs.writeFileSync(path.join(process.cwd(), 'uploads', thumbnailPath), optimized.thumbnailBuffer);
+    } catch (diskErr) {
+      console.warn('[DriverBee Storage] Local disk storage notice:', diskErr);
     }
 
-    const uploadThumb = await supabase.storage
-      .from('driver-documents')
-      .upload(thumbnailPath, optimized.thumbnailBuffer, {
-        contentType: 'image/jpeg',
-        upsert: true,
-      });
-
-    if (uploadThumb.error) {
-      console.warn('[DriverBee Storage] Thumbnail upload notice:', uploadThumb.error.message);
-    }
-
-    // 5. Delete previous document record for this type if resubmission
+    // Optional upload to Supabase Storage bucket as secondary backup if configured
     try {
-      await supabase
-        .from('driver_documents')
-        .delete()
-        .eq('driver_application_id', applicationId)
-        .eq('document_type', documentType);
-    } catch {}
-
-    // 6. Record metadata in database
-    const maskedNumber = maskDocumentNumber(documentType, documentNumber);
-    let docRecord: any = null;
-    try {
-      const { data: dbDoc, error: dbErr } = await supabase
-        .from('driver_documents')
-        .insert({
-          driver_application_id: applicationId,
-          document_type: documentType,
-          storage_path: storagePath,
-          thumbnail_path: thumbnailPath,
-          original_filename: (originalFilename || `${documentType.toLowerCase()}.jpg`).slice(0, 100),
-          mime_type: 'image/jpeg',
-          file_size: optimized.verificationSize,
-          width: optimized.width,
-          height: optimized.height,
-          document_number_masked: maskedNumber,
-          verification_status: 'PENDING',
-          uploaded_at: new Date().toISOString(),
-        })
-        .select()
-        .single();
-
-      if (!dbErr && dbDoc) {
-        docRecord = dbDoc;
+      const supabase = getServerSupabase();
+      if (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) {
+        await supabase.storage
+          .from('driver-documents')
+          .upload(storagePath, optimized.verificationBuffer, {
+            contentType: 'image/jpeg',
+            upsert: true,
+          })
+          .catch(() => {});
+        await supabase.storage
+          .from('driver-documents')
+          .upload(thumbnailPath, optimized.thumbnailBuffer, {
+            contentType: 'image/jpeg',
+            upsert: true,
+          })
+          .catch(() => {});
       }
     } catch {}
 
-    // Fallback store when Supabase driver_documents table is not yet migrated
-    if (!docRecord) {
-      console.warn('[DriverBee Document Upload] Using fallback store for document');
-      const { readFallbackStore, writeFallbackStore } = await import('../../src/services/driverOnboarding.service.ts');
-      const store = readFallbackStore();
-      docRecord = {
-        id: `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    // 5. Delete previous document record for this type if resubmission in MongoDB
+    try {
+      const { getMongoDb } = await import('../../src/database/mongodb/connection.ts');
+      const db = await getMongoDb();
+      await db.collection('driver_documents').deleteMany({
         driver_application_id: applicationId,
         document_type: documentType,
-        storage_path: storagePath,
-        thumbnail_path: thumbnailPath,
-        original_filename: (originalFilename || `${documentType.toLowerCase()}.jpg`).slice(0, 100),
-        mime_type: 'image/jpeg',
-        file_size: optimized.verificationSize,
-        width: optimized.width,
-        height: optimized.height,
-        document_number_masked: maskedNumber,
-        verification_status: 'PENDING',
-        uploaded_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        thumbnail_url: `data:image/jpeg;base64,${optimized.thumbnailBuffer.toString('base64')}`,
-        signed_url: `data:image/jpeg;base64,${optimized.verificationBuffer.toString('base64')}`,
-      };
+      });
+    } catch {}
 
-      store.documents = store.documents.filter(
-        (d) => !(d.driver_application_id === applicationId && d.document_type === documentType)
-      );
-      store.documents.push(docRecord);
+    // 6. Record metadata in MongoDB
+    const maskedNumber = maskDocumentNumber(documentType, documentNumber);
+    const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nowIso = new Date().toISOString();
 
-      const targetApp = store.applications.find((a) => a.id === applicationId);
-      if (targetApp) {
-        targetApp.documents = store.documents.filter((d) => d.driver_application_id === applicationId);
-        if (targetApp.status === 'RESUBMISSION_REQUIRED') {
-          targetApp.status = 'PENDING';
-        }
-      }
-      writeFallbackStore(store);
-    }
+    const docRecord = {
+      id: docId,
+      driver_application_id: applicationId,
+      document_type: documentType,
+      storage_path: storagePath,
+      thumbnail_path: thumbnailPath,
+      original_filename: (originalFilename || `${documentType.toLowerCase()}.jpg`).slice(0, 100),
+      mime_type: 'image/jpeg',
+      file_size: optimized.verificationSize,
+      width: optimized.width,
+      height: optimized.height,
+      document_number_masked: maskedNumber,
+      verification_status: 'PENDING' as const,
+      uploaded_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+      thumbnail_url: `data:image/jpeg;base64,${optimized.thumbnailBuffer.toString('base64')}`,
+      signed_url: `data:image/jpeg;base64,${optimized.verificationBuffer.toString('base64')}`,
+    };
 
+    const { saveDriverDocumentInDb, updateApplicationStatusInDb } = await import(
+      '../../src/database/mongodb/repositories/driverApplicationRepository.ts'
+    );
+    await saveDriverDocumentInDb(docRecord as any);
 
-    // 7. If application was RESUBMISSION_REQUIRED, reset status to PENDING
-    await supabase
-      .from('driver_applications')
-      .update({ status: 'PENDING', updated_at: new Date().toISOString() })
-      .eq('id', applicationId)
-      .eq('status', 'RESUBMISSION_REQUIRED');
+    // 7. If application was RESUBMISSION_REQUIRED, reset status to PENDING in MongoDB
+    try {
+      await updateApplicationStatusInDb(applicationId, 'PENDING');
+    } catch {}
 
     return sendJson(201, {
       success: true,

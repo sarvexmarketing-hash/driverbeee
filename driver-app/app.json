@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "DriverBee Partner",
+    "slug": "driverbee-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "driverbeepartner",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070B14"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.driverbee.driver",
+      "infoPlist": {
+        "UIBackgroundModes": ["location", "fetch"],
+        "NSLocationWhenInUseUsageDescription": "DriverBee Partner uses your location to receive nearby ride requests and navigate to pickup points.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "DriverBee Partner tracks your route during active trips to provide live tracking to customers.",
+        "NSCameraUsageDescription": "DriverBee Partner requires camera access for taking photos of KYC documents (Aadhaar, PAN, Driving License).",
+        "NSPhotoLibraryUsageDescription": "DriverBee Partner requires photo access for uploading KYC verification documents."
+      }
+    },
+    "android": {
+      "package": "com.driverbee.driver",
+      "adaptiveIcon": {
+        "backgroundColor": "#070B14",
+        "foregroundImage": "./assets/icon.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "INTERNET",
+        "WAKE_LOCK",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

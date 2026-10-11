@@ -1,22 +1,16 @@
 import type { DBBookingLike } from '../src/services/whatsapp.service.ts';
 import { whatsappService } from '../src/services/whatsapp.service.ts';
-import { getServerSupabase } from '../src/services/serverSupabase.ts';
+import { getBookingByIdFromDb } from '../src/database/mongodb/repositories/bookingRepository.ts';
+import { logWhatsAppNotificationInDb } from '../src/database/mongodb/repositories/whatsappNotificationRepository.ts';
 
 export async function processNotifyBooking(bookingId: string, directBooking?: DBBookingLike) {
-  const supabase = getServerSupabase();
-
   let booking: DBBookingLike | null = directBooking || null;
 
   if (!booking && bookingId) {
     try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('*')
-        .eq('id', bookingId)
-        .maybeSingle();
-
-      if (!error && data) {
-        booking = data as DBBookingLike;
+      const dbBooking = await getBookingByIdFromDb(bookingId);
+      if (dbBooking) {
+        booking = dbBooking as any;
       }
     } catch (fetchErr) {
       console.warn('[DriverBee Notify API] Error fetching booking for notification:', fetchErr);
@@ -33,8 +27,8 @@ export async function processNotifyBooking(bookingId: string, directBooking?: DB
   try {
     const result = await whatsappService.sendBookingNotification(booking);
 
-    // Record attempt in whatsapp_notifications table
-    await supabase.from('whatsapp_notifications').insert({
+    // Record attempt in whatsapp_notifications collection in MongoDB
+    await logWhatsAppNotificationInDb({
       booking_id: booking.id,
       recipient_phone: whatsappService['config']?.adminPhoneNumbers?.[0] || 'admin',
       message_type: 'admin_booking_alert',

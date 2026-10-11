@@ -2,13 +2,13 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 let cachedClient: SupabaseClient | null = null;
 
-const FALLBACK_SUPABASE_URL = 'https://xcisrhikagtpuqwseoqq.supabase.co';
-const FALLBACK_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjaXNyaGlrYWd0cHVxd3Nlb3FxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0ODQzOTAsImV4cCI6MjEwNTA2MDM5MH0.t4nk9kYFu8pRJ5cRNfwCD81I0OYTsdLboyR5h3hTUhI';
+const FALLBACK_SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://placeholder.supabase.co';
+const FALLBACK_SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'placeholder-anon-key';
 
 /**
  * Returns a Supabase client configured for server-side operations.
  * Prefers SUPABASE_SERVICE_ROLE_KEY for administrative bypass of RLS,
- * then VITE_SUPABASE_ANON_KEY from environment, and finally known project credentials.
+ * then VITE_SUPABASE_ANON_KEY from environment.
  */
 export function getServerSupabase(): SupabaseClient {
   if (cachedClient) return cachedClient;

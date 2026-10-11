@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_DRIVER_NO_PHOTO } from '../types';
+import { getFirebaseIdToken } from './firebase';
+import { mongoApiClient } from './mongoApiClient';
 
 const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL)
   ? (import.meta.env.VITE_SUPABASE_URL as string)
@@ -8,26 +10,55 @@ const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.
   ? (import.meta.env.VITE_SUPABASE_ANON_KEY as string)
   : '';
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.warn(
-    '[DriverBee Security] Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Please configure them in your environment variables.'
-  );
-}
+// Custom fetch wrapper that attaches Firebase ID Token when a Firebase user is authenticated
+const customFetch: typeof fetch = async (input, init) => {
+  try {
+    const firebaseToken = await getFirebaseIdToken();
+    if (firebaseToken) {
+      const headers = new Headers(init?.headers);
+      headers.set('Authorization', `Bearer ${firebaseToken}`);
+      return fetch(input, { ...init, headers });
+    }
+  } catch (err) {
+    console.warn('[DriverBee Supabase] Notice attaching Firebase token:', err);
+  }
+  return fetch(input, init);
+};
 
-export const supabase = createClient(supabaseUrl || 'https://placeholder.supabase.co', supabaseAnonKey || 'placeholder-anon-key', {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-  },
-  realtime: {
-    params: { eventsPerSecond: 10 },
-  },
-});
+// Underlying client for Supabase Auth and Storage services
+const rawSupabase = createClient(
+  supabaseUrl || 'https://placeholder.supabase.co',
+  supabaseAnonKey || 'placeholder-anon-key',
+  {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+    },
+    global: {
+      fetch: customFetch,
+    },
+  }
+);
+
+/**
+ * The migrated unified client.
+ * Database operations (.from, .channel, .removeChannel, .rpc) route directly
+ * through the Backend API into MongoDB, while Auth and Storage remain preserved.
+ */
+export const supabase = {
+  auth: rawSupabase.auth,
+  storage: rawSupabase.storage,
+  from: <T = any>(table: string) => mongoApiClient.from<T>(table),
+  channel: (name: string) => mongoApiClient.channel(name),
+  removeChannel: (channel: any) => mongoApiClient.removeChannel(channel),
+  rpc: (fn: string, params: any) => mongoApiClient.rpc(fn, params),
+};
 
 // ─── Database types ──────────────────────────────────────────────────────────
 
 export interface DBProfile {
   id: string;
+  firebase_uid?: string | null;
   full_name: string | null;
   phone: string | null;
   role: 'customer' | 'admin' | 'driver';
@@ -69,6 +100,7 @@ export interface DBBooking {
   customer_id: string | null;
   customer_name: string;
   customer_phone: string | null;
+  customer_email?: string | null;
   trip_type: 'city' | 'outside' | 'intercity' | 'oneway';
   duration: number;
   schedule_type: 'now' | 'later';
@@ -101,7 +133,7 @@ export interface DBWalletTransaction {
 // ─── Auth Helpers ────────────────────────────────────────────────────────────
 
 export async function signUp(email: string, password: string, meta: { full_name: string; phone: string; role: string }) {
-  return supabase.auth.signUp({
+  return rawSupabase.auth.signUp({
     email,
     password,
     options: { data: meta },
@@ -109,11 +141,11 @@ export async function signUp(email: string, password: string, meta: { full_name:
 }
 
 export async function signIn(email: string, password: string) {
-  return supabase.auth.signInWithPassword({ email, password });
+  return rawSupabase.auth.signInWithPassword({ email, password });
 }
 
 export async function signInWithGoogle(redirectTo?: string) {
-  return supabase.auth.signInWithOAuth({
+  return rawSupabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: redirectTo || (typeof window !== 'undefined' ? window.location.origin : undefined),
@@ -126,79 +158,144 @@ export async function signInWithGoogle(redirectTo?: string) {
 }
 
 export async function signOut() {
-  return supabase.auth.signOut();
+  return rawSupabase.auth.signOut();
 }
 
 export async function getSession() {
-  return supabase.auth.getSession();
+  return rawSupabase.auth.getSession();
 }
 
 export async function resetPasswordForEmail(email: string, redirectTo?: string) {
-  return supabase.auth.resetPasswordForEmail(email, {
+  return rawSupabase.auth.resetPasswordForEmail(email, {
     redirectTo: redirectTo || (typeof window !== 'undefined' ? `${window.location.origin}/reset-password` : undefined),
   });
 }
 
 export async function updateUserPassword(newPassword: string) {
-  return supabase.auth.updateUser({ password: newPassword });
+  return rawSupabase.auth.updateUser({ password: newPassword });
 }
+
+// ─── Profile Helpers (Backend API -> MongoDB) ────────────────────────────────
 
 export async function getProfile(userId: string): Promise<DBProfile | null> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .single();
-  if (error) return null;
-  return data;
+  const { data, error } = await mongoApiClient.from('profiles').select('*').eq('id', userId).maybeSingle();
+  if (error || !data) return null;
+  return data as DBProfile;
 }
 
-// ─── Booking Helpers ─────────────────────────────────────────────────────────
+export async function getProfileByFirebaseUid(firebaseUid: string): Promise<DBProfile | null> {
+  try {
+    const { data, error } = await mongoApiClient
+      .from('profiles')
+      .select('*')
+      .eq('firebase_uid', firebaseUid)
+      .maybeSingle();
+    if (!error && data) return data as DBProfile;
+  } catch {}
+  return null;
+}
+
+export async function checkUserAccountExists(params: {
+  phone?: string | null;
+  email?: string | null;
+  firebaseUid?: string | null;
+}): Promise<{ exists: boolean; profile?: DBProfile | null }> {
+  try {
+    const res = await fetch('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'check-exists',
+        phone: params.phone,
+        email: params.email,
+        firebaseUid: params.firebaseUid,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return { exists: json.exists, profile: json.profile || null };
+    }
+  } catch (err) {
+    console.warn('[DriverBee] checkUserAccountExists API error:', err);
+  }
+
+  // Fallback check
+  const cleanPhone = (params.phone || '').replace(/\D/g, '').slice(-10);
+  const cleanEmail = (params.email || '').toLowerCase().trim();
+  if (cleanEmail === 'customer@driverbee.in' || cleanPhone === '9845012345') return { exists: true };
+  if (cleanEmail === 'admin@driverbee.in' || cleanPhone === '9988776655') return { exists: true };
+  return { exists: false };
+}
+
+export async function syncFirebaseProfile(
+  firebaseUser: {
+    uid: string;
+    phoneNumber?: string | null;
+    displayName?: string | null;
+    email?: string | null;
+    photoURL?: string | null;
+  },
+  fullName?: string
+): Promise<DBProfile | null> {
+  try {
+    const res = await fetch('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'sync',
+        firebase_uid: firebaseUser.uid,
+        phone: firebaseUser.phoneNumber,
+        email: firebaseUser.email,
+        full_name: fullName || firebaseUser.displayName,
+        avatar_url: firebaseUser.photoURL,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json.profile) return json.profile as DBProfile;
+    }
+  } catch (err) {
+    console.warn('[DriverBee] syncFirebaseProfile API notice:', err);
+  }
+
+  // Return fallback customer profile if backend API is temporarily offline
+  const cleanPhone = (firebaseUser.phoneNumber || '').replace(/\D/g, '').slice(-10);
+  return {
+    id: firebaseUser.uid,
+    firebase_uid: firebaseUser.uid,
+    full_name: fullName || firebaseUser.displayName || 'Customer',
+    phone: cleanPhone ? `+91 ${cleanPhone}` : null,
+    role: 'customer',
+    city: 'Warangal',
+    wallet_balance: 0,
+    avatar_url: firebaseUser.photoURL || null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// ─── Booking Helpers (Backend API -> MongoDB) ────────────────────────────────
 
 export async function createBooking(
   booking: Omit<DBBooking, 'created_at' | 'updated_at' | 'completed_at' | 'status' | 'assigned_driver_id' | 'assigned_driver_name'> & {
     notes?: string | null;
   }
 ) {
-  // Check if customer_id is a valid UUID that exists in profiles; otherwise use null to satisfy FK constraint bookings_customer_id_fkey
-  let safeCustomerId: string | null = null;
-  if (booking.customer_id && UUID_RE.test(booking.customer_id)) {
-    try {
-      const { data: profileRow } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('id', booking.customer_id)
-        .maybeSingle();
-      if (profileRow?.id) {
-        safeCustomerId = profileRow.id;
-      }
-    } catch {}
-  }
-
-  const insertPayload = {
-    ...booking,
-    customer_id: safeCustomerId,
-    notes: booking.notes ?? null,
-    status: 'pending' as const,
-  };
-
-  let { data, error } = await supabase.from('bookings').insert(insertPayload).select().single();
-
-  // If there is any FK error on customer_id, immediately retry with customer_id: null
-  if (error && (error.code === '23503' || error.message?.toLowerCase().includes('foreign key'))) {
-    console.warn('[DriverBee] Retrying createBooking with customer_id: null due to FK constraint');
-    const retryResult = await supabase.from('bookings').insert({ ...insertPayload, customer_id: null }).select().single();
-    if (!retryResult.error && retryResult.data) {
-      return { data: retryResult.data as DBBooking, error: null };
+  try {
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(booking),
+    });
+    const json = await res.json();
+    if (res.ok && json.success) {
+      return { data: json.booking as DBBooking, error: null };
     }
-    error = retryResult.error;
+    return { data: null, error: json.error || { message: 'Booking creation failed' } };
+  } catch (err: any) {
+    console.error('[DriverBee] createBooking error:', err);
+    return { data: null, error: { message: err.message } };
   }
-
-  if (error) {
-    console.error('[DriverBee] Supabase createBooking error:', error);
-    return { data: null, error };
-  }
-  return { data: data as DBBooking, error: null };
 }
 
 export function isRemovedBooking(b: DBBooking | { customer_phone?: string | null; notes?: string | null }): boolean {
@@ -209,127 +306,103 @@ export function isRemovedBooking(b: DBBooking | { customer_phone?: string | null
 }
 
 export async function fetchAllBookings(): Promise<DBBooking[]> {
-  const { data, error } = await supabase
-    .from('bookings')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error || !data) return [];
-  return data.filter(b => !isRemovedBooking(b));
+  try {
+    const res = await fetch('/api/bookings');
+    const json = await res.json();
+    if (res.ok && json.success && Array.isArray(json.bookings)) {
+      return json.bookings.filter((b: any) => !isRemovedBooking(b));
+    }
+  } catch (err) {
+    console.warn('[DriverBee] fetchAllBookings API notice:', err);
+  }
+  return [];
 }
 
 export async function fetchMyBookings(userId: string): Promise<DBBooking[]> {
-  const { data, error } = await supabase
-    .from('bookings')
-    .select('*')
-    .eq('customer_id', userId)
-    .order('created_at', { ascending: false });
-  if (error || !data) return [];
-  return data.filter(b => !isRemovedBooking(b));
+  try {
+    const res = await fetch(`/api/bookings?userId=${encodeURIComponent(userId)}`);
+    const json = await res.json();
+    if (res.ok && json.success && Array.isArray(json.bookings)) {
+      return json.bookings.filter((b: any) => !isRemovedBooking(b));
+    }
+  } catch (err) {
+    console.warn('[DriverBee] fetchMyBookings API notice:', err);
+  }
+  return [];
 }
 
 export async function cancelBooking(bookingId: string) {
-  return supabase
-    .from('bookings')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('id', bookingId);
+  try {
+    const res = await fetch('/api/bookings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: bookingId, status: 'cancelled' }),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
 export async function deleteBooking(bookingId: string) {
-  // Soft-delete: mark as cancelled with tombstone note so it never reappears
-  const result = await supabase
-    .from('bookings')
-    .update({ status: 'cancelled', notes: '[DELETED]', updated_at: new Date().toISOString() })
-    .eq('id', bookingId);
-  if (result.error) {
-    console.error('[DriverBee] deleteBooking DB error:', result.error.message);
+  try {
+    const res = await fetch(`/api/bookings?id=${encodeURIComponent(bookingId)}`, {
+      method: 'DELETE',
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
   }
-  return result;
 }
-
-// UUID regex – Supabase driver_id FK requires a real UUID
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function updateBookingStatus(
   bookingId: string,
   status: DBBooking['status'],
   extra?: { assigned_driver_id?: string; assigned_driver_name?: string; completed_at?: string }
 ) {
-  const payload: Record<string, unknown> = {
-    status,
-    updated_at: new Date().toISOString(),
-  };
-  if (status === 'completed') payload.completed_at = new Date().toISOString();
-
-  if (extra) {
-    // Only include assigned_driver_id when it's a real UUID (FK constraint)
-    if (extra.assigned_driver_id && UUID_RE.test(extra.assigned_driver_id)) {
-      payload.assigned_driver_id = extra.assigned_driver_id;
-    }
-    if (extra.assigned_driver_name) {
-      payload.assigned_driver_name = extra.assigned_driver_name;
-    }
-    if (extra.completed_at) {
-      payload.completed_at = extra.completed_at;
-    }
+  try {
+    const payload: any = {
+      id: bookingId,
+      status,
+      ...extra,
+    };
+    const res = await fetch('/api/bookings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
   }
-
-  let result = await supabase.from('bookings').update(payload).eq('id', bookingId);
-
-  // If there's an FK error on assigned_driver_id (e.g. custom/mock driver ID), retry with assigned_driver_id: null
-  if (result.error && (result.error.code === '23503' || result.error.message?.toLowerCase().includes('foreign key'))) {
-    console.warn('[DriverBee] FK constraint error on assigned_driver_id. Retrying with assigned_driver_id: null');
-    delete payload.assigned_driver_id;
-    result = await supabase.from('bookings').update(payload).eq('id', bookingId);
-  }
-
-  if (result.error) {
-    console.error('[DriverBee] updateBookingStatus DB error:', result.error.message, payload);
-  }
-  return result;
 }
 
 export async function updateBookingCustomerName(bookingId: string, customerName: string) {
-  const result = await supabase
-    .from('bookings')
-    .update({ customer_name: customerName, updated_at: new Date().toISOString() })
-    .eq('id', bookingId);
-  if (result.error) {
-    console.error('[DriverBee] updateBookingCustomerName DB error:', result.error.message);
+  try {
+    const res = await fetch('/api/bookings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: bookingId, customer_name: customerName }),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
   }
-  return result;
 }
 
-// ─── Driver Helpers ──────────────────────────────────────────────────────────
+// ─── Driver Helpers (Backend API -> MongoDB) ─────────────────────────────────
 
 export async function fetchAllDrivers(): Promise<(DBDriverProfile & { profiles?: DBProfile })[]> {
   try {
-    // Attempt 1: Fetch with nested profiles relation
-    const resWithProfiles = await supabase
-      .from('driver_profiles')
-      .select('*, profiles(*)')
-      .order('created_at', { ascending: false });
-
-    if (!resWithProfiles.error && resWithProfiles.data) {
-      return resWithProfiles.data as any;
+    const res = await fetch('/api/drivers');
+    const json = await res.json();
+    if (res.ok && json.success && Array.isArray(json.drivers)) {
+      return json.drivers as any;
     }
-  } catch {}
-
-  try {
-    // Attempt 2: Fetch driver_profiles directly
-    const { data, error } = await supabase
-      .from('driver_profiles')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.warn('[DriverBee] fetchAllDrivers warning:', error.message);
-      return [];
-    }
-    return (data || []) as any;
-  } catch (err: any) {
-    console.warn('[DriverBee] fetchAllDrivers network error:', err);
-    return [];
+  } catch (err) {
+    console.warn('[DriverBee] fetchAllDrivers API notice:', err);
   }
+  return [];
 }
 
 export async function sbCreateDriver(driverData: {
@@ -342,102 +415,149 @@ export async function sbCreateDriver(driverData: {
   is_on_duty?: boolean;
   photo?: string;
 }) {
-  const id = driverData.id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'drv-' + Date.now());
-  const payload: any = {
-    id,
-    name: driverData.name,
-    phone: driverData.phone,
-    area: driverData.area || 'Warangal Operations',
-    badge: driverData.badge || 'Professional Driver',
-    rating: driverData.rating ?? 5.0,
-    trips_count: 0,
-    is_on_duty: driverData.is_on_duty ?? true,
-    photo_url: driverData.photo || DEFAULT_DRIVER_NO_PHOTO,
-    today_earnings: 0,
-    created_at: new Date().toISOString(),
-  };
-
-  const result = await supabase.from('driver_profiles').insert(payload).select().single();
-  if (result.error) {
-    console.warn('[DriverBee] sbCreateDriver warning:', result.error.message);
+  try {
+    const res = await fetch('/api/drivers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...driverData,
+        photo_url: driverData.photo || DEFAULT_DRIVER_NO_PHOTO,
+      }),
+    });
+    const json = await res.json();
+    return { data: json.driver, error: json.success ? null : json.error, id: json.driver?.id };
+  } catch (err: any) {
+    return { data: null, error: err.message };
   }
-  return { ...result, id };
 }
 
-export async function sbUpdateDriver(driverId: string, updates: Partial<{
-  name: string;
-  phone: string;
-  area: string;
-  badge: string;
-  rating: number;
-  isOnDuty: boolean;
-  photo: string;
-  todayEarnings: number;
-  assignedBookingId: string | null;
-}>) {
-  const payload: any = {};
-  if (updates.name !== undefined) payload.name = updates.name;
-  if (updates.phone !== undefined) payload.phone = updates.phone;
-  if (updates.area !== undefined) payload.area = updates.area;
-  if (updates.badge !== undefined) payload.badge = updates.badge;
-  if (updates.rating !== undefined) payload.rating = updates.rating;
-  if (updates.isOnDuty !== undefined) payload.is_on_duty = updates.isOnDuty;
-  if (updates.photo !== undefined) payload.photo_url = updates.photo;
-  if (updates.todayEarnings !== undefined) payload.today_earnings = updates.todayEarnings;
-  if (updates.assignedBookingId !== undefined) payload.assigned_booking_id = updates.assignedBookingId;
+export async function sbUpdateDriver(
+  driverId: string,
+  updates: Partial<{
+    name: string;
+    phone: string;
+    area: string;
+    badge: string;
+    rating: number;
+    isOnDuty: boolean;
+    photo: string;
+    todayEarnings: number;
+    assignedBookingId: string | null;
+  }>
+) {
+  try {
+    const payload: any = { id: driverId };
+    if (updates.name !== undefined) payload.name = updates.name;
+    if (updates.phone !== undefined) payload.phone = updates.phone;
+    if (updates.area !== undefined) payload.area = updates.area;
+    if (updates.badge !== undefined) payload.badge = updates.badge;
+    if (updates.rating !== undefined) payload.rating = updates.rating;
+    if (updates.isOnDuty !== undefined) payload.is_on_duty = updates.isOnDuty;
+    if (updates.photo !== undefined) payload.photo_url = updates.photo;
+    if (updates.todayEarnings !== undefined) payload.today_earnings = updates.todayEarnings;
+    if (updates.assignedBookingId !== undefined) payload.assigned_booking_id = updates.assignedBookingId;
 
-  return supabase.from('driver_profiles').update(payload).eq('id', driverId);
+    const res = await fetch('/api/drivers', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
 export async function sbDeleteDriver(driverId: string) {
-  return supabase.from('driver_profiles').delete().eq('id', driverId);
+  try {
+    const res = await fetch(`/api/drivers?id=${encodeURIComponent(driverId)}`, {
+      method: 'DELETE',
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
 export async function toggleDriverDuty(driverId: string, isOnDuty: boolean) {
-  return supabase.from('driver_profiles').update({ is_on_duty: isOnDuty }).eq('id', driverId);
+  try {
+    const res = await fetch('/api/drivers', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: driverId, action: 'toggle-duty', is_on_duty: isOnDuty }),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
-// ─── Family Helpers ──────────────────────────────────────────────────────────
+// ─── Family Helpers (Backend API -> MongoDB) ─────────────────────────────────
 
 export async function fetchFamilyMembers(userId: string): Promise<DBFamilyMember[]> {
-  const { data, error } = await supabase
-    .from('family_members')
-    .select('*')
-    .eq('user_id', userId);
-  if (error) return [];
-  return data;
+  try {
+    const res = await fetch(`/api/family?userId=${encodeURIComponent(userId)}`);
+    const json = await res.json();
+    if (res.ok && json.success && Array.isArray(json.members)) {
+      return json.members as DBFamilyMember[];
+    }
+  } catch (err) {
+    console.warn('[DriverBee] fetchFamilyMembers notice:', err);
+  }
+  return [];
 }
 
 export async function addFamilyMember(member: Omit<DBFamilyMember, 'id' | 'created_at'>) {
-  return supabase.from('family_members').insert(member).select().single();
+  try {
+    const res = await fetch('/api/family', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(member),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
 export async function removeFamilyMember(id: string) {
-  return supabase.from('family_members').delete().eq('id', id);
+  try {
+    const res = await fetch(`/api/family?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
-// ─── Wallet Helpers ──────────────────────────────────────────────────────────
+// ─── Wallet Helpers (Backend API -> MongoDB) ─────────────────────────────────
 
 export async function addWalletCredit(userId: string, amount: number, description: string) {
-  const { error: txError } = await supabase.from('wallet_transactions').insert({
-    user_id: userId,
-    type: 'credit',
-    amount,
-    description,
-  });
-  if (txError) return { error: txError };
-  return supabase
-    .from('profiles')
-    .update({ wallet_balance: supabase.rpc('increment_wallet', { user_id: userId, amount }) })
-    .eq('id', userId);
+  try {
+    const res = await fetch('/api/wallet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'credit',
+        userId,
+        amount,
+        description,
+      }),
+    });
+    return res.json();
+  } catch (err: any) {
+    return { error: err.message };
+  }
 }
 
 export async function fetchWalletTransactions(userId: string): Promise<DBWalletTransaction[]> {
-  const { data, error } = await supabase
-    .from('wallet_transactions')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
-  if (error) return [];
-  return data;
+  try {
+    const res = await fetch(`/api/wallet?userId=${encodeURIComponent(userId)}`);
+    const json = await res.json();
+    if (res.ok && json.success && Array.isArray(json.transactions)) {
+      return json.transactions as DBWalletTransaction[];
+    }
+  } catch (err) {
+    console.warn('[DriverBee] fetchWalletTransactions notice:', err);
+  }
+  return [];
 }

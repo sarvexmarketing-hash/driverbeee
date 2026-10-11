@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "createdAt": "2026-10-11T18:06:26.658Z",
+  "postgresBackup": "postgres_schema_and_data.sql",
+  "mongoBackup": null,
+  "status": "COMPLETED"
+}
