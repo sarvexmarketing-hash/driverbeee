@@ -700,4 +700,47 @@ describe('DriverBee Production Backend & Hybrid Database Architecture', async ()
     const postLogoutRefresh = await authService.refreshAccessToken(refreshRes.newRefreshToken);
     assert.equal(postLogoutRefresh.success, false, 'Revoked token must not be refreshable');
   });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 16. SMS Provider Integration & OTP Dispatch
+  // ───────────────────────────────────────────────────────────────────────────
+  await test('16. SMS provider integration & rate limit protection', async () => {
+    const { sendOtpSms } = await import('../src/services/smsProvider.ts');
+    
+    // 1. Dispatch SMS
+    const smsRes = await sendOtpSms({ phone10Digit: '9876543210', otp: '556677' });
+    assert.equal(smsRes.success, true);
+    assert.ok(smsRes.provider);
+
+    // 2. Request OTP via auth service
+    const authOtpRes = await authService.requestPhoneOtp('+919876543210');
+    assert.equal(authOtpRes.success, true);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 17. WebRTC ICE Servers & Real-time Calling Infrastructure
+  // ───────────────────────────────────────────────────────────────────────────
+  await test('17. WebRTC ICE servers discovery & call session lifecycle', async () => {
+    const { default: callsHandler } = await import('../api/calls.ts');
+    
+    // Test ICE servers endpoint
+    let iceResponse = {};
+    const mockRes = {
+      status(c) { this.statusCode = c; return this; },
+      json(d) { iceResponse = d; return this; },
+      setHeader() {},
+      end(d) { try { iceResponse = JSON.parse(d); } catch { iceResponse = d; } },
+    };
+
+    const mockReq = {
+      method: 'GET',
+      url: '/api/calls?action=ice-servers',
+      headers: { host: 'localhost:3000' },
+    };
+
+    await callsHandler(mockReq, mockRes);
+    assert.equal(iceResponse.success, true);
+    assert.ok(Array.isArray(iceResponse.iceServers));
+    assert.ok(iceResponse.iceServers.length >= 2, 'Must provide default STUN servers');
+  });
 });

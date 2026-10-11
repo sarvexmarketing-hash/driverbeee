@@ -29,7 +29,22 @@ export default async function handler(req: any, res: any) {
   try {
     // 1. GET /api/calls
     if (method === 'GET') {
-      const { sessionId, bookingId } = query;
+      const { sessionId, bookingId, action } = query;
+
+      if (action === 'ice-servers') {
+        const iceServers = [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ];
+        if (process.env.TURN_URL) {
+          iceServers.push({
+            urls: process.env.TURN_URL,
+            username: process.env.TURN_USERNAME || '',
+            credential: process.env.TURN_PASSWORD || '',
+          } as any);
+        }
+        return sendJson(200, { success: true, iceServers });
+      }
 
       if (sessionId) {
         const session = await getCallSessionById(sessionId);
@@ -42,7 +57,7 @@ export default async function handler(req: any, res: any) {
         return sendJson(200, { success: true, sessions });
       }
 
-      return sendJson(400, { success: false, error: 'Missing sessionId or bookingId' });
+      return sendJson(400, { success: false, error: 'Missing sessionId, bookingId, or action' });
     }
 
     // 2. POST /api/calls (Initiate Call or Signal Event)

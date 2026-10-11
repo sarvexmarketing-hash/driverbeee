@@ -65,7 +65,19 @@ export async function requestPhoneOtp(phone: string): Promise<{ success: boolean
     lastTime: now,
   });
 
-  console.log(`[DriverBee Auth] Generated OTP for +91${normalized}: ${otp}`);
+  const { sendOtpSms } = await import('./smsProvider.ts');
+  const smsResult = await sendOtpSms({ phone10Digit: normalized, otp });
+
+  if (!smsResult.success && process.env.NODE_ENV === 'production') {
+    return { success: false, error: smsResult.error || 'Failed to dispatch SMS' };
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
+    console.log(`[DriverBee Auth] Generated OTP for +91${normalized}: ${otp} (Provider: ${smsResult.provider})`);
+  } else {
+    console.log(`[DriverBee Auth] Dispatched OTP via ${smsResult.provider} for +91${normalized.slice(0, 2)}******${normalized.slice(-2)}`);
+  }
+
   return { success: true };
 }
 

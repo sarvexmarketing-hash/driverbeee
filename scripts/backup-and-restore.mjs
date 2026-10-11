@@ -92,10 +92,55 @@ export function performBackup() {
   return currentBackupDir;
 }
 
+export async function performRestoreVerification(targetDir) {
+  let backupDir = targetDir;
+  if (!backupDir) {
+    if (!fs.existsSync(BACKUP_ROOT)) throw new Error('No backups directory found');
+    const entries = fs.readdirSync(BACKUP_ROOT).filter(e => e.startsWith('backup_')).sort();
+    if (entries.length === 0) throw new Error('No backups found in ' + BACKUP_ROOT);
+    backupDir = path.join(BACKUP_ROOT, entries[entries.length - 1]);
+  }
+
+  console.log('====================================================');
+  console.log('DriverBee Automated Restore Verification Test');
+  console.log(`Verifying Backup Source: ${backupDir}`);
+  console.log('====================================================\n');
+
+  const manifestFile = path.join(backupDir, 'manifest.json');
+  if (!fs.existsSync(manifestFile)) throw new Error('Manifest file missing in ' + backupDir);
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  console.log(`[Manifest] Backup created at: ${manifest.createdAt}, Status: ${manifest.status}`);
+
+  // Test PostgreSQL restore into isolated test instance
+  if (manifest.postgresBackup) {
+    const pgBackupFile = path.join(backupDir, manifest.postgresBackup);
+    if (fs.existsSync(pgBackupFile)) {
+      console.log('[PostgreSQL] Validating SQL backup dump syntax and schema execution...');
+      const sqlContent = fs.readFileSync(pgBackupFile, 'utf8');
+      const { newDb } = await import('pg-mem');
+      const db = newDb();
+      db.public.registerFunction({ name: 'current_database', implementation: () => 'test_restore_db' });
+      
+      // Execute SQL script into isolated test instance
+      db.public.none(sqlContent);
+      const tables = db.public.many("SELECT table_name FROM information_schema.tables WHERE table_schema='public';");
+      console.log(`[PostgreSQL] Restore verification SUCCESS: Reconstructed ${tables.length} tables cleanly in isolated test instance.`);
+    }
+  }
+
+  console.log('\n✔ Backup snapshot successfully verified for recovery.');
+  return true;
+}
+
 if (process.argv[1] && process.argv[1].endsWith('backup-and-restore.mjs')) {
   if (command === 'backup') {
     performBackup();
+  } else if (command === 'verify-restore' || command === 'restore-check' || command === 'verify-backup') {
+    performRestoreVerification(process.argv[3]).catch(err => {
+      console.error('Restore verification failed:', err);
+      process.exit(1);
+    });
   } else {
-    console.log(`Unknown command: ${command}. Usage: node scripts/backup-and-restore.mjs backup`);
+    console.log(`Usage: node scripts/backup-and-restore.mjs [backup | verify-restore]`);
   }
 }
