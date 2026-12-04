@@ -1,4 +1,4 @@
-import { subscribeToRealtime } from '../src/database/mongodb/pubsub.ts';
+import { subscribeToRealtime } from '../src/services/realtimeService.ts';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
@@ -23,7 +23,7 @@ export default async function handler(req: any, res: any) {
   // Subscriptions to MongoDB real-time events
   const unsubs: (() => void)[] = [];
 
-  const tables = ['bookings', 'drivers', 'driver_profiles', 'driver_applications'];
+  const tables = ['bookings', 'dispatch', 'drivers', 'driver_profiles', 'driver_applications', 'notifications', 'locations'];
   for (const table of tables) {
     const unsub = subscribeToRealtime(table, (payload) => {
       try {

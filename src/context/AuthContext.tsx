@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import type { User, Session } from '@supabase/supabase-js';
 import { 
   supabase, 
   getProfile, 
   DBProfile, 
+  User,
+  Session,
   signIn, 
   signUp, 
   signOut, 
@@ -460,7 +461,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         // If Supabase returned "Email not confirmed", auto-authenticate customer
-        if (error && error.message.toLowerCase().includes('email not confirmed')) {
+        const authErr = error as any;
+        if (authErr && authErr.message?.toLowerCase().includes('email not confirmed')) {
           const pseudoId = '00000000-0000-4000-8000-' + Math.abs(cleanEmail.split('').reduce((a, b) => { a = ((a << 5) - a) + b.charCodeAt(0); return a & a; }, 0)).toString(16).padStart(12, '0');
           const autoUser = createCustomerUser(pseudoId, cleanEmail, cleanEmail.split('@')[0], '+91 98450 12345');
           const autoProfile = createCustomerProfile(pseudoId, cleanEmail.split('@')[0], '+91 98450 12345');
@@ -475,11 +477,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return { error: null };
         }
 
-        if (error) {
-          if (error.message.toLowerCase().includes('invalid login credentials')) {
+        if (authErr) {
+          if (authErr.message?.toLowerCase().includes('invalid login credentials')) {
             return { error: 'Invalid email or password. Please check your credentials or create a new account.' };
           }
-          return { error: error.message };
+          return { error: authErr.message };
         }
       } catch (err: any) {
         return { error: err?.message || 'Login failed. Please try again.' };
@@ -499,9 +501,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const { data, error } = await signIn(email, password);
+      const adminErr = error as any;
 
       // If Supabase verified password but email is not yet confirmed
-      if (error && error.message.toLowerCase().includes('email not confirmed')) {
+      if (adminErr && adminErr.message?.toLowerCase().includes('email not confirmed')) {
         if (cleanEmail === 'admin@driverbee.in') {
           setUser(DEMO_ADMIN_USER);
           setProfile(DEMO_ADMIN_PROFILE);
@@ -510,11 +513,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      if (error) {
-        if (error.message.toLowerCase().includes('invalid login credentials')) {
+      if (adminErr) {
+        if (adminErr.message?.toLowerCase().includes('invalid login credentials')) {
           return { error: 'Invalid administrator credentials. Please check your email and password.' };
         }
-        return { error: error.message };
+        return { error: adminErr.message };
       }
 
       if (data?.user) {
@@ -779,25 +782,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role 
       });
 
-      if (error) {
-        const msg = error.message.toLowerCase();
+      const signupErr = error as any;
+      if (signupErr) {
+        const msg = (signupErr.message || '').toLowerCase();
         if (
           msg.includes('already registered') || 
           msg.includes('already exists') || 
           msg.includes('user already') ||
-          (error as any).status === 422
+          signupErr.status === 422
         ) {
           return { error: 'User already exists with this email address. Please login instead.' };
         }
-        console.warn('Supabase signup notice:', error.message);
+        console.warn('Supabase signup notice:', signupErr.message);
       }
 
       // Supabase GoTrue with email confirmations enabled returns user with empty identities when email already exists
-      if (data?.user) {
-        if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      const userData = data?.user as any;
+      if (userData) {
+        if (Array.isArray(userData.identities) && userData.identities.length === 0) {
           return { error: 'User already exists with this email address. Please login instead.' };
         }
-        supabaseUserId = data.user.id;
+        supabaseUserId = userData.id;
       }
     } catch (sbErr: any) {
       const msg = (sbErr?.message || '').toLowerCase();

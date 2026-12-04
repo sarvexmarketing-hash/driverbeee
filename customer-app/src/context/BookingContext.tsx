@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from '../services/supabase';
+import { apiRequest } from '../services/apiClient';
+import { useAuth } from './AuthContext';
 import { BookingRecord, Driver, BookingState, TripType } from '../types';
 
 interface BookingContextType {
@@ -13,18 +14,25 @@ interface BookingContextType {
     customerPhone: string;
     pickupAddress: string;
     dropAddress?: string;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
     carModel: string;
     carPlate: string;
     notes?: string;
     amount: number;
-  }) => Promise<string>;
+    stops?: string[];
+    promoCode?: string;
+    paymentMethod?: string;
+  }) => Promise<BookingRecord | null>;
   cancelBooking: (bookingId: string) => Promise<void>;
   refreshBookings: () => Promise<void>;
 }
 
 export const INITIAL_DRIVERS: Driver[] = [
   {
-    id: 'drv-1',
+    id: 'drv-demo-1',
     name: 'Ramesh Naidu',
     phone: '+91 98491 11223',
     rating: 4.95,
@@ -35,6 +43,8 @@ export const INITIAL_DRIVERS: Driver[] = [
     badge: 'Master Chauffeur',
     verified: true,
     carSpecialty: 'Luxury Sedans & SUVs',
+    vehicleModel: 'Swift Dzire / Sedan',
+    vehicleNumber: 'TS-03-DB-4412',
     favorite: true,
   },
   {
@@ -49,6 +59,8 @@ export const INITIAL_DRIVERS: Driver[] = [
     badge: 'Outstation Specialist',
     verified: true,
     carSpecialty: 'Highways & Long Distance',
+    vehicleModel: 'Toyota Innova',
+    vehicleNumber: 'TS-03-DB-9921',
   },
   {
     id: 'drv-3',
@@ -62,159 +74,102 @@ export const INITIAL_DRIVERS: Driver[] = [
     badge: 'City Route Expert',
     verified: true,
     carSpecialty: 'Automatics & Hatchbacks',
+    vehicleModel: 'Bajaj / Auto & City Car',
+    vehicleNumber: 'AP-16-DB-3310',
   },
-  {
-    id: 'drv-4',
-    name: 'Venkatesh Rao',
-    phone: '+91 98494 77889',
-    rating: 4.97,
-    tripsCount: 1650,
-    experienceYears: 11,
-    languages: ['Telugu', 'English', 'Hindi'],
-    photo: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&auto=format&fit=crop&q=80',
-    badge: 'Senior Chauffeur',
-    verified: true,
-    carSpecialty: 'All Vehicle Classes',
-  }
 ];
 
-const INITIAL_BOOKINGS: BookingRecord[] = [
-  {
-    id: 'DB-8842',
-    date: '2026-10-04',
-    time: '10:30 AM',
-    tripType: 'city',
-    duration: 4,
-    amount: 849,
-    status: 'assigned',
-    forWhom: 'Rajesh Varma (Self)',
-    carName: 'Honda City Automatic (TS-03-MJ-4412)',
-    area: 'Hanamkonda, Warangal',
-    driver: INITIAL_DRIVERS[0],
-    pickupAddress: 'Kakatiya University Road, Hanamkonda',
-    notes: 'Airport transfer drop and return to residence.',
-  },
-  {
-    id: 'DB-7619',
-    date: '2026-09-28',
-    time: '07:00 AM',
-    tripType: 'outside',
-    duration: 1,
-    amount: 1500,
-    status: 'completed',
-    forWhom: 'Lakshmi Rao (Parent)',
-    carName: 'Toyota Innova Crysta (TS-03-EB-9921)',
-    area: 'Warangal ➔ Hyderabad (Gachibowli)',
-    driver: INITIAL_DRIVERS[1],
-    pickupAddress: 'Nakkalagutta, Hanamkonda',
-    dropAddress: 'Gachibowli, Hyderabad',
-    notes: 'Safe family highway drive.',
-  }
-];
+function mapBackendBooking(b: any, fallbackDrivers: Driver[]): BookingRecord {
+  const matchedDriver = b.driver_id
+    ? {
+        id: b.driver_id,
+        name: b.driver_name || fallbackDrivers.find((d) => d.id === b.driver_id)?.name || 'DriverBee Partner',
+        phone: b.driver_phone || fallbackDrivers.find((d) => d.id === b.driver_id)?.phone || '+91 98491 11223',
+        rating: Number(b.driver_rating || 4.95),
+        tripsCount: 420,
+        experienceYears: 6,
+        languages: ['Telugu', 'Hindi', 'English'],
+        photo: b.driver_photo || fallbackDrivers[0].photo,
+        badge: 'Verified Chauffeur',
+        verified: true,
+        carSpecialty: b.vehicle_category || 'Sedan',
+        vehicleModel: b.driver_vehicle_model || b.car_type || 'DriverBee Verified',
+        vehicleNumber: b.driver_vehicle_number || 'TS-03-DB-4412',
+      }
+    : null;
+
+  return {
+    id: b.id,
+    date: b.pickup_date || b.scheduled_date || new Date().toISOString().split('T')[0],
+    time: b.pickup_time || b.scheduled_time || '10:30 AM',
+    tripType: (b.trip_type || 'city') as TripType,
+    duration: Number(b.estimated_duration_hours || b.duration || 2),
+    amount: Number(b.actual_fare || b.estimated_fare || 349),
+    status: b.status || 'pending',
+    forWhom: b.customer_name || 'Self',
+    carName: b.car_type || 'Manual / Automatic',
+    vehicleCategory: b.vehicle_category || 'sedan',
+    area: b.pickup_address || 'Warangal',
+    pickupAddress: b.pickup_address || 'Warangal',
+    dropAddress: b.drop_address || undefined,
+    pickupLat: b.pickup_lat ? Number(b.pickup_lat) : 17.9689,
+    pickupLng: b.pickup_lng ? Number(b.pickup_lng) : 79.5941,
+    dropLat: b.drop_lat ? Number(b.drop_lat) : 17.9985,
+    dropLng: b.drop_lng ? Number(b.drop_lng) : 79.5612,
+    driverLat: b.driver_lat ? Number(b.driver_lat) : undefined,
+    driverLng: b.driver_lng ? Number(b.driver_lng) : undefined,
+    driverEtaMinutes: b.driver_eta_minutes ? Number(b.driver_eta_minutes) : 6,
+    estimatedDistanceKm: b.estimated_distance_km ? Number(b.estimated_distance_km) : 8.5,
+    estimatedDurationMinutes: b.estimated_duration_minutes ? Number(b.estimated_duration_minutes) : 25,
+    rideOtp: b.ride_otp || undefined,
+    otpVerified: Boolean(b.otp_verified),
+    paymentStatus: b.payment_status || 'pending',
+    paymentMethod: b.payment_method || 'cash',
+    startedAt: b.started_at,
+    completedAt: b.completed_at,
+    driver: matchedDriver,
+    notes: b.special_instructions || b.notes,
+  };
+}
 
 const BookingContext = createContext<BookingContextType>({} as BookingContextType);
 
 export const BookingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
-  const [drivers, setDrivers] = useState<Driver[]>(INITIAL_DRIVERS);
+  const { profile } = useAuth();
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [drivers] = useState<Driver[]>(INITIAL_DRIVERS);
   const [isLoading, setIsLoading] = useState(true);
-
-  const loadLocalBookings = async () => {
-    try {
-      const stored = await AsyncStorage.getItem('driverbee_customer_bookings');
-      if (stored) {
-        setBookings(JSON.parse(stored));
-      } else {
-        await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(INITIAL_BOOKINGS));
-      }
-    } catch (e) {
-      console.warn('Error loading bookings:', e);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadLocalBookings();
-
-    // Supabase Realtime channel subscription
-    const channel = supabase
-      .channel('customer_bookings_channel')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'bookings' },
-        (payload: any) => {
-          if (payload.new && payload.new.id) {
-            setBookings((prev) => {
-              const idx = prev.findIndex((b) => b.id === payload.new.id);
-              const mapped: BookingRecord = {
-                id: payload.new.id,
-                date: payload.new.scheduled_date || new Date().toISOString().split('T')[0],
-                time: payload.new.scheduled_time || '10:30 AM',
-                tripType: payload.new.trip_type as TripType,
-                duration: payload.new.duration || 2,
-                amount: Number(payload.new.estimated_fare) || 549,
-                status: payload.new.status,
-                forWhom: payload.new.for_whom || 'Self',
-                carName: `${payload.new.car_model || 'Sedan'} (${payload.new.car_plate || ''})`,
-                area: payload.new.area || 'Warangal',
-                driver: payload.new.assigned_driver_id
-                  ? drivers.find((d) => d.id === payload.new.assigned_driver_id) || INITIAL_DRIVERS[0]
-                  : null,
-                pickupAddress: payload.new.area,
-              };
-
-              let nextList: BookingRecord[];
-              if (idx >= 0) {
-                nextList = [...prev];
-                nextList[idx] = { ...nextList[idx], ...mapped };
-              } else {
-                nextList = [mapped, ...prev];
-              }
-              AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(nextList));
-              return nextList;
-            });
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, []);
 
   const refreshBookings = async () => {
     try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (data && !error && data.length > 0) {
-        const mappedList: BookingRecord[] = data.map((b: any) => ({
-          id: b.id,
-          date: b.scheduled_date || b.created_at?.split('T')[0] || '',
-          time: b.scheduled_time || '10:30 AM',
-          tripType: b.trip_type,
-          duration: b.duration,
-          amount: Number(b.estimated_fare) || 549,
-          status: b.status,
-          forWhom: b.for_whom || 'Customer',
-          carName: `${b.car_model || 'Car'} (${b.car_plate || ''})`,
-          area: b.area,
-          driver: b.assigned_driver_id
-            ? drivers.find((d) => d.id === b.assigned_driver_id) || INITIAL_DRIVERS[0]
-            : null,
-          pickupAddress: b.area,
-          notes: b.notes,
-        }));
-        setBookings(mappedList);
-        await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(mappedList));
+      const custId = profile?.id;
+      const url = custId ? `/api/bookings?userId=${encodeURIComponent(custId)}` : '/api/bookings';
+      const { ok, data } = await apiRequest(url);
+      if (ok && data?.success && Array.isArray(data.bookings)) {
+        const mapped = data.bookings.map((b: any) => mapBackendBooking(b, drivers));
+        setBookings(mapped);
+        await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(mapped));
+        return;
       }
     } catch {}
+    try {
+      const stored = await AsyncStorage.getItem('driverbee_customer_bookings');
+      if (stored) setBookings(JSON.parse(stored));
+    } catch {}
   };
+
+  useEffect(() => {
+    (async () => {
+      await refreshBookings();
+      setIsLoading(false);
+    })();
+
+    const interval = setInterval(() => {
+      refreshBookings();
+    }, 3500);
+
+    return () => clearInterval(interval);
+  }, [profile?.id]);
 
   const createBooking = async (params: {
     bookingState: BookingState;
@@ -222,75 +177,80 @@ export const BookingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     customerPhone: string;
     pickupAddress: string;
     dropAddress?: string;
+    pickupLat?: number;
+    pickupLng?: number;
+    dropLat?: number;
+    dropLng?: number;
     carModel: string;
     carPlate: string;
     notes?: string;
     amount: number;
-  }): Promise<string> => {
-    const bookingId = 'DB-' + Math.floor(1000 + Math.random() * 9000);
-    const assignedDriver = INITIAL_DRIVERS[0];
+    stops?: string[];
+    promoCode?: string;
+    paymentMethod?: string;
+  }): Promise<BookingRecord | null> => {
+    const bookingId = 'DB-' + Math.floor(100000 + Math.random() * 899999);
 
-    const newRecord: BookingRecord = {
+    const payload = {
       id: bookingId,
-      date: params.bookingState.date,
-      time: params.bookingState.time,
-      tripType: params.bookingState.tripType,
+      customer_id: profile?.id || 'cust-demo-1',
+      customer_name: params.customerName,
+      customer_phone: params.customerPhone,
+      customer_email: profile?.email,
+      trip_type: params.bookingState.tripType,
       duration: params.bookingState.duration,
-      amount: params.amount,
-      status: 'assigned',
-      forWhom: params.bookingState.passengerType === 'family' && params.bookingState.familyMemberName
-        ? `${params.bookingState.familyMemberName} (Family)`
-        : `${params.customerName} (Self)`,
-      carName: `${params.carModel} (${params.carPlate})`,
-      area: params.pickupAddress,
-      pickupAddress: params.pickupAddress,
-      dropAddress: params.dropAddress,
-      driver: assignedDriver,
+      schedule_type: params.bookingState.scheduleType,
+      scheduled_date: params.bookingState.date,
+      scheduled_time: params.bookingState.time,
+      vehicle_category: params.bookingState.vehicleCategory || 'sedan',
+      car_model: `${params.carModel} (${params.carPlate})`,
+      pickup_address: params.pickupAddress,
+      drop_address: params.dropAddress || params.bookingState.dropAddress || 'City Center',
+      pickup_lat: params.pickupLat ?? params.bookingState.pickupLat ?? 17.9689,
+      pickup_lng: params.pickupLng ?? params.bookingState.pickupLng ?? 79.5941,
+      drop_lat: params.dropLat ?? params.bookingState.dropLat ?? 17.9985,
+      drop_lng: params.dropLng ?? params.bookingState.dropLng ?? 79.5612,
+      estimated_distance_km: params.bookingState.estimatedDistanceKm ?? 8.5,
+      estimated_duration_minutes: params.bookingState.estimatedDurationMinutes ?? 25,
+      estimated_fare: params.amount,
+      promo_code: params.promoCode || params.bookingState.promoCode,
+      payment_method: params.paymentMethod || 'cash',
+      stops: (params.stops || []).map((s) => ({ address: s })),
       notes: params.notes,
+      status: 'SEARCHING_DRIVER',
     };
 
-    const nextBookings = [newRecord, ...bookings];
-    setBookings(nextBookings);
-    await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(nextBookings));
-
-    // Try sending to Supabase backend table
     try {
-      await supabase.from('bookings').insert({
-        id: bookingId,
-        customer_name: params.customerName,
-        customer_phone: params.customerPhone,
-        trip_type: params.bookingState.tripType,
-        duration: params.bookingState.duration,
-        schedule_type: params.bookingState.scheduleType,
-        scheduled_date: params.bookingState.date,
-        scheduled_time: params.bookingState.time,
-        transmission: params.bookingState.transmission,
-        car_model: params.carModel,
-        car_plate: params.carPlate,
-        for_whom: newRecord.forWhom,
-        area: params.pickupAddress,
-        estimated_fare: params.amount,
-        status: 'assigned',
-        assigned_driver_id: assignedDriver.id,
-        assigned_driver_name: assignedDriver.name,
-        notes: params.notes,
+      const { ok, data } = await apiRequest('/api/bookings', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
+
+      if (ok && data?.success && data?.booking) {
+        const mapped = mapBackendBooking(data.booking, drivers);
+        const nextList = [mapped, ...bookings];
+        setBookings(nextList);
+        await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(nextList));
+        return mapped;
+      }
     } catch (e) {
-      console.warn('Booking saved locally, backend sync note:', e);
+      console.warn('[BookingContext] Create booking error:', e);
     }
 
-    return bookingId;
+    return null;
   };
 
   const cancelBooking = async (bookingId: string) => {
-    const updated = bookings.map((b) =>
-      b.id === bookingId ? { ...b, status: 'cancelled' as const } : b
-    );
-    setBookings(updated);
-    await AsyncStorage.setItem('driverbee_customer_bookings', JSON.stringify(updated));
-
     try {
-      await supabase.from('bookings').update({ status: 'cancelled' }).eq('id', bookingId);
+      await apiRequest('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          id: bookingId,
+          status: 'CANCELLED_BY_CUSTOMER',
+          userId: profile?.id,
+        }),
+      });
+      await refreshBookings();
     } catch {}
   };
 

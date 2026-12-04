@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { ArrowRight, ShieldCheck } from 'lucide-react-native';
+import { ArrowRight, RefreshCw } from 'lucide-react-native';
 import { COLORS, SHADOWS } from '../constants/theme';
 import { DriverBeeLogo } from '../components/DriverBeeLogo';
 import { useAuth } from '../context/AuthContext';
@@ -19,33 +19,45 @@ export const DriverAuthScreen: React.FC = () => {
   const [phone, setPhone] = useState('9849111223');
   const [otp, setOtp] = useState('');
   const [isOtpSent, setIsOtpSent] = useState(false);
+  const [resendTimer, setResendTimer] = useState(0);
   const [fullName, setFullName] = useState('Ramesh Naidu');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const t = setTimeout(() => setResendTimer((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendTimer]);
+
   const handleSendOtp = async () => {
-    if (phone.length < 10) {
+    if (phone.replace(/\D/g, '').length < 10) {
       setErrorMsg('Enter a valid 10-digit mobile number');
       return;
     }
     setErrorMsg(null);
     setIsLoading(true);
-    await signInWithPhone(phone);
+    const res = await signInWithPhone(phone);
     setIsLoading(false);
+    if (!res.success) {
+      setErrorMsg(res.error || 'Could not send OTP.');
+      return;
+    }
+    setResendTimer(res.resendAfterSeconds || 30);
     setIsOtpSent(true);
   };
 
   const handleVerify = async () => {
-    if (otp.length < 6) {
-      setErrorMsg('Enter the 6-digit OTP code (use 123456 for demo)');
+    if (otp.trim().length !== 6) {
+      setErrorMsg('Enter the 6-digit OTP code (demo: 123456)');
       return;
     }
     setErrorMsg(null);
     setIsLoading(true);
-    const ok = await verifyOtp(phone, otp, fullName);
+    const res = await verifyOtp(phone, otp.trim(), fullName);
     setIsLoading(false);
-    if (!ok) {
-      setErrorMsg('Invalid verification code. Enter 123456.');
+    if (!res.success) {
+      setErrorMsg(res.error || 'Invalid verification code.');
     }
   };
 
@@ -140,12 +152,24 @@ export const DriverAuthScreen: React.FC = () => {
               )}
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.changePhoneBtn}
-              onPress={() => setIsOtpSent(false)}
-            >
-              <Text style={styles.changePhoneText}>Change Mobile Number</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <TouchableOpacity
+                style={styles.changePhoneBtn}
+                onPress={() => setIsOtpSent(false)}
+              >
+                <Text style={styles.changePhoneText}>Change Number</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleSendOtp}
+                disabled={resendTimer > 0 || isLoading}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+              >
+                <RefreshCw size={12} color={resendTimer > 0 ? COLORS.navy[400] : COLORS.bee[700]} />
+                <Text style={[styles.changePhoneText, resendTimer > 0 && { color: COLORS.navy[400] }]}>
+                  {resendTimer > 0 ? `Resend (${resendTimer}s)` : 'Resend OTP'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </View>

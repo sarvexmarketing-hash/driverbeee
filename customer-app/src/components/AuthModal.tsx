@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { X, Phone, Lock, Mail, User, ShieldCheck, ArrowRight } from 'lucide-react-native';
+import { X, Mail, User, ShieldCheck, ArrowRight, Gift, RefreshCw } from 'lucide-react-native';
 import { COLORS, SHADOWS } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { DriverBeeLogo } from './DriverBeeLogo';
@@ -18,80 +18,117 @@ import { DriverBeeLogo } from './DriverBeeLogo';
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialMode?: 'phone' | 'email';
+  initialMode?: 'phone' | 'google';
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialMode = 'phone' }) => {
-  const { signInWithPhone, verifyPhoneOtp, signInWithEmail, signUpWithEmail } = useAuth();
+export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
+  const { signInWithPhone, verifyPhoneOtp, signInWithGoogle, completeOnboarding } = useAuth();
 
-  const [authMethod, setAuthMethod] = useState<'phone' | 'email'>(initialMode);
+  const [step, setStep] = useState<'phone' | 'otp' | 'google' | 'onboarding'>('phone');
   const [phone, setPhone] = useState('9848022334');
   const [otp, setOtp] = useState('');
-  const [isOtpSent, setIsOtpSent] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [resendTimer, setResendTimer] = useState(0);
+  const [googleEmail, setGoogleEmail] = useState('');
+  const [googleName, setGoogleName] = useState('');
   const [fullName, setFullName] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [referralCode, setReferralCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const t = setTimeout(() => setResendTimer((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendTimer]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setErrorMsg(null);
+      setOtp('');
+      setStep('phone');
+    }
+  }, [isOpen]);
+
   const handleSendOtp = async () => {
-    if (phone.length < 10) {
-      setErrorMsg('Please enter a valid 10-digit mobile number');
+    const clean = phone.replace(/\D/g, '');
+    if (clean.length < 10) {
+      setErrorMsg('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
     setErrorMsg(null);
     setIsLoading(true);
-    try {
-      await signInWithPhone(phone);
-      setIsOtpSent(true);
-    } catch (e: any) {
-      setErrorMsg(e.message || 'Error sending OTP');
-    } finally {
-      setIsLoading(false);
+    const res = await signInWithPhone(clean);
+    setIsLoading(false);
+
+    if (!res.success) {
+      setErrorMsg(res.error || 'Unable to send OTP.');
+      return;
     }
+    setResendTimer(res.resendAfterSeconds || 30);
+    setStep('otp');
   };
 
   const handleVerifyOtp = async () => {
-    if (otp.length < 6) {
-      setErrorMsg('Please enter the 6-digit OTP code');
+    const cleanOtp = otp.trim();
+    if (cleanOtp.length !== 6) {
+      setErrorMsg('Please enter the 6-digit OTP code (demo: 123456).');
       return;
     }
     setErrorMsg(null);
     setIsLoading(true);
-    try {
-      const ok = await verifyPhoneOtp(phone, otp, fullName);
-      if (ok) {
-        onClose();
-      } else {
-        setErrorMsg('Invalid OTP code. Please enter 123456 or the code sent to your phone.');
-      }
-    } catch (e: any) {
-      setErrorMsg(e.message || 'OTP verification failed');
-    } finally {
-      setIsLoading(false);
+    const res = await verifyPhoneOtp(phone, cleanOtp, fullName || undefined);
+    setIsLoading(false);
+
+    if (!res.success) {
+      setErrorMsg(res.error || 'Invalid OTP code.');
+      return;
+    }
+    if (res.isNewUser) {
+      setStep('onboarding');
+    } else {
+      onClose();
     }
   };
 
-  const handleEmailAuth = async () => {
-    if (!email || !password) {
-      setErrorMsg('Please enter email and password');
+  const handleGoogleSignIn = async () => {
+    const cleanEmail = googleEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('Please enter a valid Google email address.');
       return;
     }
     setErrorMsg(null);
     setIsLoading(true);
-    try {
-      if (isSignUp) {
-        await signUpWithEmail(email, password, fullName || 'Customer', phone);
-      } else {
-        await signInWithEmail(email, password);
-      }
-      onClose();
-    } catch (e: any) {
-      setErrorMsg(e.message || 'Authentication error');
-    } finally {
-      setIsLoading(false);
+    const res = await signInWithGoogle({
+      email: cleanEmail,
+      fullName: googleName.trim() || cleanEmail.split('@')[0],
+    });
+    setIsLoading(false);
+    if (!res.success) {
+      setErrorMsg(res.error || 'Google Sign-In failed.');
+      return;
     }
+    if (res.isNewUser) {
+      setFullName(googleName.trim() || cleanEmail.split('@')[0]);
+      setStep('onboarding');
+    } else {
+      onClose();
+    }
+  };
+
+  const handleFinishOnboarding = async () => {
+    if (!fullName.trim()) {
+      setErrorMsg('Please enter your name so drivers can identify you.');
+      return;
+    }
+    setErrorMsg(null);
+    setIsLoading(true);
+    const res = await completeOnboarding(fullName, referralCode);
+    setIsLoading(false);
+    if (!res.success) {
+      setErrorMsg(res.error || 'Could not complete setup.');
+      return;
+    }
+    onClose();
   };
 
   return (
@@ -101,7 +138,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialMo
         style={styles.overlay}
       >
         <View style={styles.modalCard}>
-          {/* Header */}
           <View style={styles.header}>
             <DriverBeeLogo height={28} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -109,22 +145,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialMo
             </TouchableOpacity>
           </View>
 
-          {/* Title */}
           <Text style={styles.title}>
-            {authMethod === 'phone'
-              ? isOtpSent
-                ? 'Enter Verification Code'
-                : 'Customer Mobile Login'
-              : isSignUp
-              ? 'Create DriverBee Account'
-              : 'Sign In With Email'}
+            {step === 'phone' && 'Welcome to DriverBee'}
+            {step === 'otp' && 'Verify Mobile Number'}
+            {step === 'google' && 'Continue with Google'}
+            {step === 'onboarding' && 'Complete Quick Setup'}
           </Text>
           <Text style={styles.subtitle}>
-            {authMethod === 'phone'
-              ? isOtpSent
-                ? `6-digit OTP sent to +91 ${phone}`
-                : 'Enter your phone number to receive instant SMS verification'
-              : 'Access your saved trips, family bookings, and chauffeur wallet'}
+            {step === 'phone' && 'Fast OTP login — no duplicate accounts, instant booking'}
+            {step === 'otp' && `Enter 6-digit OTP sent to +91 ${phone} (Staging PIN: 123456)`}
+            {step === 'google' && 'Sign in securely with your Google account'}
+            {step === 'onboarding' && 'Tell us your name & apply a referral code if you have one'}
           </Text>
 
           {errorMsg && (
@@ -133,153 +164,200 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialMo
             </View>
           )}
 
-          {/* Form */}
-          {authMethod === 'phone' ? (
-            !isOtpSent ? (
-              <View style={styles.formContainer}>
-                <View style={styles.phoneInputRow}>
-                  <View style={styles.countryCodeBox}>
-                    <Text style={styles.flag}>🇮🇳</Text>
-                    <Text style={styles.countryCode}>+91</Text>
-                  </View>
-                  <TextInput
-                    style={styles.phoneInput}
-                    value={phone}
-                    onChangeText={setPhone}
-                    placeholder="Enter 10-digit number"
-                    placeholderTextColor={COLORS.navy[400]}
-                    keyboardType="phone-pad"
-                    maxLength={10}
-                  />
-                </View>
-
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={handleSendOtp}
-                  disabled={isLoading}
-                  activeOpacity={0.85}
-                >
-                  {isLoading ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <Text style={styles.primaryBtnText}>Get OTP Code</Text>
-                      <ArrowRight size={18} color="#FFFFFF" />
-                    </>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.switchMethodBtn}
-                  onPress={() => setAuthMethod('email')}
-                >
-                  <Text style={styles.switchMethodText}>Or sign in with email address</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.formContainer}>
-                <TextInput
-                  style={styles.otpInput}
-                  value={otp}
-                  onChangeText={setOtp}
-                  placeholder="• • • • • •"
-                  placeholderTextColor={COLORS.navy[300]}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  textAlign="center"
-                />
-
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={handleVerifyOtp}
-                  disabled={isLoading}
-                  activeOpacity={0.85}
-                >
-                  {isLoading ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Verify & Continue</Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.resendBtn}
-                  onPress={() => setIsOtpSent(false)}
-                >
-                  <Text style={styles.resendText}>Change Mobile Number</Text>
-                </TouchableOpacity>
-              </View>
-            )
-          ) : (
+          {step === 'phone' && (
             <View style={styles.formContainer}>
-              {isSignUp && (
-                <View style={styles.inputBox}>
-                  <User size={16} color={COLORS.navy[500]} />
-                  <TextInput
-                    style={styles.textInput}
-                    value={fullName}
-                    onChangeText={setFullName}
-                    placeholder="Full Name"
-                    placeholderTextColor={COLORS.navy[400]}
-                  />
+              <View style={styles.phoneInputRow}>
+                <View style={styles.countryCodeBox}>
+                  <Text style={styles.flag}>🇮🇳</Text>
+                  <Text style={styles.countryCode}>+91</Text>
                 </View>
-              )}
-
-              <View style={styles.inputBox}>
-                <Mail size={16} color={COLORS.navy[500]} />
                 <TextInput
-                  style={styles.textInput}
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="Email Address"
+                  style={styles.phoneInput}
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="Enter 10-digit mobile"
                   placeholderTextColor={COLORS.navy[400]}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-
-              <View style={styles.inputBox}>
-                <Lock size={16} color={COLORS.navy[500]} />
-                <TextInput
-                  style={styles.textInput}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Password"
-                  placeholderTextColor={COLORS.navy[400]}
-                  secureTextEntry
+                  keyboardType="phone-pad"
+                  maxLength={10}
                 />
               </View>
 
               <TouchableOpacity
                 style={styles.primaryBtn}
-                onPress={handleEmailAuth}
+                onPress={handleSendOtp}
                 disabled={isLoading}
                 activeOpacity={0.85}
               >
                 {isLoading ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>{isSignUp ? 'Create Account' : 'Sign In'}</Text>
+                  <>
+                    <Text style={styles.primaryBtnText}>Send OTP</Text>
+                    <ArrowRight size={18} color="#FFFFFF" />
+                  </>
                 )}
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.switchMethodBtn}
-                onPress={() => setIsSignUp(!isSignUp)}
-              >
-                <Text style={styles.switchMethodText}>
-                  {isSignUp ? 'Already have an account? Sign In' : "Don't have an account? Sign Up"}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>OR</Text>
+                <View style={styles.dividerLine} />
+              </View>
 
               <TouchableOpacity
-                style={styles.switchMethodBtn}
-                onPress={() => setAuthMethod('phone')}
+                style={styles.googleBtn}
+                onPress={() => {
+                  setErrorMsg(null);
+                  setStep('google');
+                }}
+                activeOpacity={0.85}
               >
-                <Text style={styles.switchMethodText}>Or sign in with Phone SMS OTP</Text>
+                <View style={styles.googleBadge}>
+                  <Text style={styles.googleG}>G</Text>
+                </View>
+                <Text style={styles.googleBtnText}>Continue with Google</Text>
               </TouchableOpacity>
             </View>
           )}
+
+          {step === 'otp' && (
+            <View style={styles.formContainer}>
+              <TextInput
+                style={styles.otpInput}
+                value={otp}
+                onChangeText={setOtp}
+                placeholder="• • • • • •"
+                placeholderTextColor={COLORS.navy[300]}
+                keyboardType="number-pad"
+                maxLength={6}
+                textAlign="center"
+              />
+
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={handleVerifyOtp}
+                disabled={isLoading}
+                activeOpacity={0.85}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Verify & Continue</Text>
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.otpFooterRow}>
+                <TouchableOpacity onPress={() => setStep('phone')}>
+                  <Text style={styles.resendText}>Change Number</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleSendOtp}
+                  disabled={resendTimer > 0 || isLoading}
+                  style={styles.resendTimerBtn}
+                >
+                  <RefreshCw size={12} color={resendTimer > 0 ? COLORS.navy[400] : COLORS.bee[700]} />
+                  <Text style={[styles.resendText, resendTimer > 0 && { color: COLORS.navy[400] }]}>
+                    {resendTimer > 0 ? `Resend in ${resendTimer}s` : 'Resend OTP'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {step === 'google' && (
+            <View style={styles.formContainer}>
+              <View style={styles.inputBox}>
+                <User size={16} color={COLORS.navy[500]} />
+                <TextInput
+                  style={styles.textInput}
+                  value={googleName}
+                  onChangeText={setGoogleName}
+                  placeholder="Full Name (optional)"
+                  placeholderTextColor={COLORS.navy[400]}
+                />
+              </View>
+
+              <View style={styles.inputBox}>
+                <Mail size={16} color={COLORS.navy[500]} />
+                <TextInput
+                  style={styles.textInput}
+                  value={googleEmail}
+                  onChangeText={setGoogleEmail}
+                  placeholder="your.name@gmail.com"
+                  placeholderTextColor={COLORS.navy[400]}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={handleGoogleSignIn}
+                disabled={isLoading}
+                activeOpacity={0.85}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Sign In with Google</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.switchMethodBtn} onPress={() => setStep('phone')}>
+                <Text style={styles.switchMethodText}>Back to Mobile OTP Login</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {step === 'onboarding' && (
+            <View style={styles.formContainer}>
+              <View style={styles.inputBox}>
+                <User size={16} color={COLORS.navy[500]} />
+                <TextInput
+                  style={styles.textInput}
+                  value={fullName}
+                  onChangeText={setFullName}
+                  placeholder="Your Full Name"
+                  placeholderTextColor={COLORS.navy[400]}
+                />
+              </View>
+
+              <View style={styles.inputBox}>
+                <Gift size={16} color={COLORS.bee[600]} />
+                <TextInput
+                  style={styles.textInput}
+                  value={referralCode}
+                  onChangeText={setReferralCode}
+                  placeholder="Referral Code (Optional)"
+                  placeholderTextColor={COLORS.navy[400]}
+                  autoCapitalize="characters"
+                />
+              </View>
+
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={handleFinishOnboarding}
+                disabled={isLoading}
+                activeOpacity={0.85}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Start Booking Rides</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.switchMethodBtn} onPress={onClose}>
+                <Text style={styles.switchMethodText}>Skip for now</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View style={styles.trustBar}>
+            <ShieldCheck size={14} color={COLORS.status.success} />
+            <Text style={styles.trustText}>Encrypted JWT Session • Zero Duplicate Accounts</Text>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -290,13 +368,14 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(7, 11, 20, 0.7)',
-    justifyContent: 'center',
-    padding: 20,
+    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 20,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: 24,
+    paddingBottom: 34,
     ...SHADOWS.modal,
   },
   header: {
@@ -306,15 +385,15 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.navy[100],
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
     color: COLORS.navy[950],
   },
@@ -322,18 +401,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.navy[500],
     marginTop: 4,
-    marginBottom: 16,
+    marginBottom: 18,
+    lineHeight: 17,
   },
   errorBox: {
     backgroundColor: '#FEE2E2',
     borderWidth: 1,
     borderColor: '#FCA5A5',
-    borderRadius: 10,
-    padding: 8,
-    marginBottom: 12,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 14,
   },
   errorText: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#B91C1C',
     fontWeight: '600',
   },
@@ -345,14 +425,14 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: COLORS.navy[200],
     borderRadius: 14,
-    height: 48,
     overflow: 'hidden',
+    height: 50,
   },
   countryCodeBox: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.navy[100],
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     gap: 6,
     borderRightWidth: 1,
     borderRightColor: COLORS.navy[200],
@@ -361,76 +441,141 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   countryCode: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     color: COLORS.navy[800],
   },
   phoneInput: {
     flex: 1,
-    paddingHorizontal: 12,
-    fontSize: 14,
+    paddingHorizontal: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: COLORS.navy[950],
   },
   otpInput: {
-    height: 52,
+    height: 56,
     borderWidth: 2,
     borderColor: COLORS.bee[500],
     borderRadius: 14,
     fontSize: 24,
     fontWeight: '900',
-    letterSpacing: 10,
     color: COLORS.navy[950],
-    backgroundColor: COLORS.bee[50],
+    letterSpacing: 8,
   },
   inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: COLORS.navy[50],
     borderWidth: 1,
     borderColor: COLORS.navy[200],
-    backgroundColor: COLORS.navy[50],
     borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 46,
-    gap: 8,
+    paddingHorizontal: 14,
+    height: 48,
+    gap: 10,
   },
   textInput: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 14,
     color: COLORS.navy[950],
   },
   primaryBtn: {
-    backgroundColor: COLORS.bee[600],
-    height: 48,
+    backgroundColor: COLORS.bee[500],
+    height: 50,
     borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     marginTop: 4,
-    ...SHADOWS.cta,
   },
   primaryBtnText: {
+    fontSize: 15,
+    fontWeight: '900',
     color: '#FFFFFF',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 2,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: COLORS.navy[200],
+  },
+  dividerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.navy[400],
+  },
+  googleBtn: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: COLORS.navy[200],
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleG: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '900',
+    color: '#2563EB',
+  },
+  googleBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.navy[900],
+  },
+  otpFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+  },
+  resendTimerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  resendText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.bee[700],
   },
   switchMethodBtn: {
     alignItems: 'center',
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
   switchMethodText: {
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.navy[600],
   },
-  resendBtn: {
+  trustBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 20,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.navy[100],
   },
-  resendText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.bee[700],
+  trustText: {
+    fontSize: 11,
+    color: COLORS.navy[400],
+    fontWeight: '600',
   },
 });

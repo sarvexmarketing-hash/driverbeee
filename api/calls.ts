@@ -4,8 +4,8 @@ import {
   recordCallEvent,
   getCallSessionById,
   getCallSessionsForBooking,
-} from '../src/database/mongodb/repositories/callRepository.ts';
-import { emitRealtimeEvent } from '../src/database/mongodb/pubsub.ts';
+} from '../src/database/postgres/repositories/callRepository.ts';
+import { emitRealtimeEvent } from '../src/services/realtimeService.ts';
 
 export default async function handler(req: any, res: any) {
   const method = req.method || 'GET';

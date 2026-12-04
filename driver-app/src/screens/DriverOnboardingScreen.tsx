@@ -29,35 +29,33 @@ interface OnboardingScreenProps {
 }
 
 export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoToDashboard }) => {
-  const { application, submitApplication, resubmitDocument, user } = useAuth();
+  const { application, driverProfile, submitApplication, resubmitDocument, user } = useAuth();
 
   const [step, setStep] = useState<number>(1);
-  const [fullName, setFullName] = useState('Ramesh Naidu');
-  const [phone, setPhone] = useState('9849111223');
-  const [email, setEmail] = useState('ramesh.naidu@gmail.com');
-  const [dob, setDob] = useState('1992-04-12');
+  const [fullName, setFullName] = useState(driverProfile?.name || '');
+  const [phone, setPhone] = useState((driverProfile?.phone || '').replace(/\D/g, '').slice(-10));
+  const [email, setEmail] = useState('');
+  const [dob, setDob] = useState('1994-05-15');
   const [address, setAddress] = useState('Hanamkonda, Warangal');
   const [city, setCity] = useState('Warangal');
   const [pincode, setPincode] = useState('506001');
-  const [experienceYears, setExperienceYears] = useState(8);
-  const [emergencyContact, setEmergencyContact] = useState('Family: +91 98480 11223');
+  const [experienceYears, setExperienceYears] = useState(4);
+  const [emergencyContact, setEmergencyContact] = useState('');
 
-  // Documents
-  const [aadhaarNum, setAadhaarNum] = useState('XXXX-XXXX-4412');
-  const [aadhaarUri, setAadhaarUri] = useState<string | null>(
-    'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300&auto=format&fit=crop&q=80'
-  );
+  // Mandatory Aadhaar & Driving License (+ optional PAN)
+  const [aadhaarNum, setAadhaarNum] = useState('');
+  const [aadhaarUri, setAadhaarUri] = useState<string | null>(null);
+  const [aadhaarBase64, setAadhaarBase64] = useState<string | undefined>(undefined);
 
-  const [panNum, setPanNum] = useState('ABCDE1234F');
-  const [panUri, setPanUri] = useState<string | null>(
-    'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300&auto=format&fit=crop&q=80'
-  );
+  const [panNum, setPanNum] = useState('');
+  const [panUri, setPanUri] = useState<string | null>(null);
+  const [panBase64, setPanBase64] = useState<string | undefined>(undefined);
 
-  const [dlNum, setDlNum] = useState('TS-03-2015-004491');
-  const [dlUri, setDlUri] = useState<string | null>(
-    'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300&auto=format&fit=crop&q=80'
-  );
+  const [dlNum, setDlNum] = useState('');
+  const [dlUri, setDlUri] = useState<string | null>(null);
+  const [dlBase64, setDlBase64] = useState<string | undefined>(undefined);
 
+  const [docError, setDocError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // If application exists, show application status dashboard
@@ -129,16 +127,10 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
             subtitle="Government Identity Verification"
             documentNumber={doc.documentNumber}
             onNumberChange={() => {}}
-            photoUri={doc.uri || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300&auto=format&fit=crop&q=80'}
-            onPhotoSelected={(uri) => resubmitDocument(doc.type, doc.documentNumber, uri)}
+            photoUri={doc.uri || null}
+            onPhotoSelected={(uri, b64) => resubmitDocument(doc.type, doc.documentNumber, uri, b64)}
             status={doc.status}
             rejectionNote={doc.rejectionNote}
-            onResubmit={() => {
-              Alert.alert('Resubmit Document', 'Upload a new photo for this document', [
-                { text: 'Choose Photo', onPress: () => resubmitDocument(doc.type, doc.documentNumber, 'new-photo-uri') },
-                { text: 'Cancel', style: 'cancel' },
-              ]);
-            }}
           />
         ))}
       </ScrollView>
@@ -146,13 +138,66 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
   }
 
   // 5-Step New Application Flow
+  const handleValidateDocsAndNext = () => {
+    const cleanAadhaar = aadhaarNum.replace(/\s|-/g, '');
+    if (cleanAadhaar.length < 12) {
+      setDocError('Enter your valid 12-digit Aadhaar Card number.');
+      return;
+    }
+    if (!aadhaarUri) {
+      setDocError('Please upload a clear photo of your Aadhaar Card.');
+      return;
+    }
+    if (dlNum.trim().length < 6) {
+      setDocError('Enter your valid Driving License number.');
+      return;
+    }
+    if (!dlUri) {
+      setDocError('Please upload a clear photo of your Driving License.');
+      return;
+    }
+    setDocError(null);
+    setStep(5);
+  };
+
   const handleSubmitAll = async () => {
+    if (!aadhaarUri || !dlUri) {
+      setStep(4);
+      setDocError('Aadhaar Card and Driving License photos are mandatory.');
+      return;
+    }
     setIsSubmitting(true);
+    const docsPayload: any[] = [
+      {
+        type: 'AADHAAR',
+        documentNumber: aadhaarNum.trim(),
+        uri: aadhaarUri,
+        base64: aadhaarBase64,
+        status: 'PENDING',
+      },
+      {
+        type: 'DRIVING_LICENSE',
+        documentNumber: dlNum.trim(),
+        uri: dlUri,
+        base64: dlBase64,
+        status: 'PENDING',
+      },
+    ];
+    if (panNum.trim() || panUri) {
+      docsPayload.push({
+        type: 'PAN',
+        documentNumber: panNum.trim() || 'PENDING',
+        uri: panUri || undefined,
+        base64: panBase64,
+        status: 'PENDING',
+      });
+    }
+
     await submitApplication({
-      userId: user?.id || 'drv-' + Date.now(),
-      fullName,
-      phone: '+91 ' + phone,
-      email,
+      userId: user?.id || driverProfile?.id || 'drv-' + Date.now(),
+      fullName: fullName.trim() || driverProfile?.name || 'Driver Applicant',
+      phone: '+91 ' + phone.replace(/\D/g, '').slice(-10),
+      email: email.trim() || `${phone.replace(/\D/g, '').slice(-10) || 'driver'}@driverbee.in`,
       dob,
       address,
       city,
@@ -160,16 +205,12 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
       pincode,
       experienceYears,
       vehicleTypes: ['sedan', 'suv', 'hatchback'],
-      serviceAreas: 'Warangal, Hanamkonda, Kazipet',
+      serviceAreas: `${city}, Telangana & AP`,
       languages: ['Telugu', 'Hindi', 'English'],
       driveCustomerCars: true,
       hasOwnVehicle: false,
       emergencyContact,
-      documents: [
-        { type: 'AADHAAR', documentNumber: aadhaarNum, uri: aadhaarUri || undefined, status: 'PENDING' },
-        { type: 'PAN', documentNumber: panNum, uri: panUri || undefined, status: 'PENDING' },
-        { type: 'DRIVING_LICENSE', documentNumber: dlNum, uri: dlUri || undefined, status: 'PENDING' },
-      ],
+      documents: docsPayload,
     });
     setIsSubmitting(false);
   };
@@ -305,36 +346,63 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
       {step === 4 && (
         <View style={styles.stepCard}>
           <Text style={styles.stepTitle}>KYC Verification Documents</Text>
-          <Text style={styles.stepSubtitle}>Aadhaar, PAN & Commercial Driving License</Text>
+          <Text style={styles.stepSubtitle}>Submit Aadhaar Card & Driving License for Admin Portal verification</Text>
+
+          {docError && (
+            <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 10, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AlertCircle size={15} color="#DC2626" />
+              <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', color: '#B91C1C' }}>{docError}</Text>
+            </View>
+          )}
 
           <DocumentUploadCard
             type="AADHAAR"
             title="Aadhaar Card"
-            subtitle="Front photo of Aadhaar"
+            subtitle="12-digit Aadhaar number & front photo"
+            required={true}
             documentNumber={aadhaarNum}
-            onNumberChange={setAadhaarNum}
+            onNumberChange={(v) => {
+              setAadhaarNum(v);
+              setDocError(null);
+            }}
             photoUri={aadhaarUri}
-            onPhotoSelected={setAadhaarUri}
-          />
-
-          <DocumentUploadCard
-            type="PAN"
-            title="PAN Card"
-            subtitle="Permanent Account Number"
-            documentNumber={panNum}
-            onNumberChange={setPanNum}
-            photoUri={panUri}
-            onPhotoSelected={setPanUri}
+            onPhotoSelected={(uri, b64) => {
+              setAadhaarUri(uri);
+              setAadhaarBase64(b64);
+              setDocError(null);
+            }}
           />
 
           <DocumentUploadCard
             type="DRIVING_LICENSE"
             title="Driving License"
-            subtitle="Valid Transport or LMV License"
+            subtitle="Valid Transport or LMV License number & photo"
+            required={true}
             documentNumber={dlNum}
-            onNumberChange={setDlNum}
+            onNumberChange={(v) => {
+              setDlNum(v);
+              setDocError(null);
+            }}
             photoUri={dlUri}
-            onPhotoSelected={setDlUri}
+            onPhotoSelected={(uri, b64) => {
+              setDlUri(uri);
+              setDlBase64(b64);
+              setDocError(null);
+            }}
+          />
+
+          <DocumentUploadCard
+            type="PAN"
+            title="PAN Card"
+            subtitle="Permanent Account Number (optional)"
+            required={false}
+            documentNumber={panNum}
+            onNumberChange={setPanNum}
+            photoUri={panUri}
+            onPhotoSelected={(uri, b64) => {
+              setPanUri(uri);
+              setPanBase64(b64);
+            }}
           />
 
           <View style={styles.navRow}>
@@ -343,7 +411,7 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
               <Text style={styles.backBtnText}>Back</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.nextBtnSmall} onPress={() => setStep(5)}>
+            <TouchableOpacity style={styles.nextBtnSmall} onPress={handleValidateDocsAndNext}>
               <Text style={styles.nextBtnText}>Review & Submit</Text>
               <ArrowRight size={16} color="#FFFFFF" />
             </TouchableOpacity>
@@ -373,6 +441,10 @@ export const DriverOnboardingScreen: React.FC<OnboardingScreenProps> = ({ onGoTo
             <View style={styles.reviewRow}>
               <Text style={styles.reviewKey}>City:</Text>
               <Text style={styles.reviewVal}>{city}, Telangana</Text>
+            </View>
+            <View style={styles.reviewRow}>
+              <Text style={styles.reviewKey}>Aadhaar Card:</Text>
+              <Text style={styles.reviewVal}>{aadhaarNum}</Text>
             </View>
             <View style={styles.reviewRow}>
               <Text style={styles.reviewKey}>Driving License:</Text>

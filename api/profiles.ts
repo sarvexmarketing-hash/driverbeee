@@ -8,8 +8,10 @@ import {
   updateUserInDb,
 } from '../src/database/mongodb/repositories/userRepository.ts';
 import type { ProfileDoc } from '../src/database/mongodb/models.ts';
+import { enforceRole, applySecurityHeaders } from '../src/services/authMiddleware.ts';
 
 export default async function handler(req: any, res: any) {
+  applySecurityHeaders(res);
   const method = req.method || 'GET';
 
   const sendJson = (status: number, data: any) => {
@@ -101,6 +103,8 @@ export default async function handler(req: any, res: any) {
       }
 
       if (action === 'update' && payload.id) {
+        const auth = enforceRole(req, res, ['customer', 'driver', 'admin']);
+        if (!auth.authorized) return;
         const safeUpdates: Partial<ProfileDoc> = {};
         if (payload.updates?.full_name !== undefined) safeUpdates.full_name = String(payload.updates.full_name);
         if (payload.updates?.avatar_url !== undefined) safeUpdates.avatar_url = String(payload.updates.avatar_url);
@@ -126,6 +130,44 @@ export default async function handler(req: any, res: any) {
       }
 
       return sendJson(400, { success: false, error: 'Unknown profile action' });
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // DELETE /api/profiles (Google Play Store Account Deletion & Anonymization)
+    // ───────────────────────────────────────────────────────────────────────────
+    if (method === 'DELETE') {
+      const auth = enforceRole(req, res, ['customer', 'driver', 'admin']);
+      if (!auth.authorized) return;
+
+      const userId = query.id || req.body?.id || auth.user?.userId;
+      if (!userId) {
+        return sendJson(400, { success: false, error: 'User ID is required for account deletion' });
+      }
+      if (auth.user && auth.user.role !== 'admin' && auth.user.userId !== userId) {
+        return sendJson(403, { success: false, error: 'Cannot delete another user account' });
+      }
+
+      const { pgQuery } = await import('../src/database/postgres/connection.ts');
+      const anonSuffix = String(userId).slice(-6);
+      const anonPhone = `del_${Date.now().toString(36)}_${anonSuffix.slice(-4)}`.slice(0, 20);
+      await pgQuery(`UPDATE refresh_tokens SET is_revoked = true WHERE user_id = $1;`, [userId]).catch(() => {});
+      await pgQuery(
+        `UPDATE users
+         SET full_name = 'Deleted User',
+             email = NULL,
+             phone = $2,
+             avatar_url = NULL,
+             google_id = NULL,
+             is_verified = false,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1;`,
+        [userId, anonPhone]
+      );
+
+      return sendJson(200, {
+        success: true,
+        message: 'Account data has been anonymized and deleted in compliance with data privacy policies.',
+      });
     }
 
     return sendJson(405, { success: false, error: `Method ${method} not allowed` });

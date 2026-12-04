@@ -51,6 +51,16 @@ export function isWithin60kmOfWarangal(lat: number, lon: number): boolean {
 }
 
 /**
+ * Returns true if coordinates fall anywhere within Andhra Pradesh or Telangana
+ */
+export function isWithinAndhraOrTelangana(lat?: number | null, lon?: number | null): boolean {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || Number.isNaN(lat) || Number.isNaN(lon)) {
+    return false;
+  }
+  return lat >= 12.6 && lat <= 20.0 && lon >= 76.7 && lon <= 84.9;
+}
+
+/**
  * Find the closest active DriverBee hub or regional city based on coordinates
  */
 export function findClosestHub(lat: number, lon: number): { hub: string; distanceKm: number } {
@@ -332,6 +342,33 @@ export async function detectAccurateLocation(options?: { forceGps?: boolean }): 
 export function isWarangalLocation(locationStr: string): boolean {
   if (!locationStr) return false;
   const q = locationStr.toLowerCase().trim();
+
+  // ── TELANGANA & ANDHRA PRADESH REGIONAL DISPATCH (fast-path) ────────────
+  if (
+    q.includes('telangana') ||
+    q.includes('andhra') ||
+    /\b5[0-3]\d{4}\b/.test(q) ||
+    q.includes(' ap') ||
+    q.endsWith(' ap') ||
+    q.includes(' ts') ||
+    q.endsWith(' ts')
+  ) {
+    return true;
+  }
+
+  const apAndTsHubs = [
+    'hyderabad', 'secunderabad', 'cyberabad', 'gachibowli', 'hitec city', 'madhapur', 'kukatpally',
+    'banjara hills', 'jubilee hills', 'dilsukhnagar', 'begumpet', 'uppal', 'miyapur', 'kondapur',
+    'warangal', 'hanamkonda', 'hanumakonda', 'kazipet', 'karimnagar', 'khammam', 'nizamabad',
+    'mahbubnagar', 'mahabubnagar', 'nalgonda', 'suryapet', 'siddipet', 'ramagundam', 'godavarikhani',
+    'adilabad', 'mancherial', 'jagtial', 'peddapalli', 'sircilla', 'bhupalpally', 'mulugu',
+    'mahabubabad', 'jangaon', 'wanaparthy', 'gadwal', 'nagarkurnool', 'kamareddy', 'sangareddy',
+    'visakhapatnam', 'vizag', 'vijayawada', 'guntur', 'amaravati', 'mangalagiri', 'tenali',
+    'tirupati', 'chittoor', 'kurnool', 'nandyal', 'nellore', 'kakinada', 'rajahmundry',
+    'rajamahendravaram', 'eluru', 'bhimavaram', 'kadapa', 'cuddapah', 'anantapur', 'anantapuramu',
+    'ongole', 'vizianagaram', 'srikakulam', 'machilipatnam', 'tadepalligudem', 'hindupur'
+  ];
+  if (apAndTsHubs.some(city => q.includes(city))) return true;
 
   // ── CORE TRI-CITY (fast-path) ────────────────────────────────────────────
   if (

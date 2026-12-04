@@ -2,8 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { BookingCard } from './components/BookingCard';
-import { BrandStory } from './components/BrandStory';
-import { TrustColumn } from './components/TrustColumn';
 import { WhyDriverBee } from './components/WhyDriverBee';
 import { OneDriverEveryJourney } from './components/OneDriverEveryJourney';
 import { INITIAL_DRIVERS } from './components/TrustedDrivers';
@@ -24,7 +22,7 @@ import { ComingSoonModal } from './components/ComingSoonModal';
 import { EmailReceiptModal } from './components/EmailReceiptModal';
 import { CookieBanner } from './components/CookieBanner';
 import { getEmailByBookingId, getSentEmails, SentEmailRecord } from './services/emailService';
-import { isWarangalLocation, isWithin60kmOfWarangal, detectAccurateLocation } from './utils/location';
+import { isWarangalLocation, isWithinAndhraOrTelangana, detectAccurateLocation } from './utils/location';
 import { BookingState, BookingRecord, Driver, FamilyMember, TripType } from './types';
 import { useBookings } from './context/BookingContext';
 import { useAuth } from './context/AuthContext';
@@ -62,6 +60,7 @@ export const App: React.FC = () => {
 
       // Explicit user click or first visit: apply the accurately detected location
       setSelectedCity(result.cityName);
+      setBookingState((prev) => ({ ...prev, pickupAddress: result.cityName }));
       setUserCoords(result.coords);
       setUserManuallySelectedCity(false);
 
@@ -79,21 +78,23 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     // 1. Restore previously saved location (explicit user choice or prior detection)
-    let hasSavedCity = false;
+    let isManualChoice = false;
     try {
       const saved = localStorage.getItem('driverbee_user_location');
       if (saved) {
         setSelectedCity(saved);
-        hasSavedCity = true;
       }
       const savedManual = localStorage.getItem('driverbee_user_manual_city');
-      if (savedManual === 'true') setUserManuallySelectedCity(true);
+      if (savedManual === 'true') {
+        isManualChoice = true;
+        setUserManuallySelectedCity(true);
+      }
       const savedCoords = localStorage.getItem('driverbee_user_coords');
       if (savedCoords) setUserCoords(JSON.parse(savedCoords));
     } catch {}
 
-    // 2. Only auto-detect on first visit (no saved city yet)
-    if (!hasSavedCity) {
+    // 2. Always grab fresh live location unless user explicitly pinned a manual city
+    if (!isManualChoice) {
       detectLocation(false);
     } else {
       setIsDetectingLocation(false);
@@ -166,13 +167,13 @@ export const App: React.FC = () => {
 
     // PRIMARY CHECK: if the user's selected city name is a Warangal-area location,
     // always allow booking — this covers manual selections and correct auto-detections.
-    if (isWarangalLocation(selectedCity)) {
+    if (isWarangalLocation(bookingState.pickupAddress || selectedCity)) {
       setIsBookingModalOpen(true);
       return;
     }
-    // SECONDARY CHECK: if we have GPS coords, use Haversine distance as the truth
+    // SECONDARY CHECK: if we have GPS coords, allow everywhere across Andhra Pradesh & Telangana
     if (userCoords) {
-      if (isWithin60kmOfWarangal(userCoords.lat, userCoords.lon)) {
+      if (isWithinAndhraOrTelangana(userCoords.lat, userCoords.lon)) {
         setIsBookingModalOpen(true);
       } else {
         setIsComingSoonModalOpen(true);
@@ -327,7 +328,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white lg:bg-[#F7FAFD] selection:bg-bee-500/20 selection:text-navy-950 pb-16 lg:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#FCFCFC] selection:bg-bee-500/20 selection:text-navy-950 pb-16 lg:pb-0">
       
       {/* 1. Header (Responsive Desktop & Mobile) */}
       <Header
@@ -356,28 +357,17 @@ export const App: React.FC = () => {
         onOpenProfile={() => setIsProfileModalOpen(true)}
       />
 
-      {/* 3. Booking Engine: flows naturally on mobile, overlaps hero on desktop */}
-      <main className="flex-1 lg:-mt-24 relative z-20 px-0 lg:px-8 max-w-[1400px] mx-auto w-full mb-12 sm:mb-16">
-        <div className="flex items-start justify-center gap-4 lg:gap-6 xl:gap-8">
-          
-          {/* Left Brand Story (Desktop only, 1280px+) */}
-          <BrandStory />
-
-          {/* Center: Main Booking Card */}
-          <div className="w-full max-w-[1020px]">
-            <BookingCard
-              bookingState={bookingState}
-              updateBookingState={updateBookingState}
-              onBookNow={handleBookNow}
-              selectedCity={selectedCity}
-              onSwitchToWarangal={handleSwitchToWarangal}
-            />
-          </div>
-
-          {/* Right Trust Column (Desktop only, 1280px+) */}
-          <TrustColumn />
-
-        </div>
+      {/* 3. Centered Floating Booking Card */}
+      <main className="flex-1 -mt-16 sm:-mt-20 relative z-20 px-4 sm:px-6 max-w-[1000px] mx-auto w-full mb-12 sm:mb-16">
+        <BookingCard
+          bookingState={bookingState}
+          updateBookingState={updateBookingState}
+          onBookNow={handleBookNow}
+          selectedCity={selectedCity}
+          onSwitchToWarangal={handleSwitchToWarangal}
+          onDetectLocation={() => detectLocation(true)}
+          isDetectingLocation={isDetectingLocation}
+        />
       </main>
 
       {/* 4. Why DriverBee Value Pillars */}

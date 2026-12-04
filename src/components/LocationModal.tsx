@@ -14,20 +14,25 @@ interface LocationModalProps {
 }
 
 const PRIMARY_CITIES = [
+  { name: 'Hyderabad, Telangana', hub: 'Capital Region • Live Bookings', badge: 'Live Hub' },
   { name: 'Warangal, Telangana', hub: 'Primary Hub (Live Bookings)', badge: 'Live Hub' },
   { name: 'Hanamkonda, Warangal', hub: 'Tri-City Hub (Live Bookings)', badge: 'Live Hub' },
   { name: 'Kazipet, Warangal', hub: 'Station & Junction Hub (Live Bookings)', badge: 'Live Hub' },
+  { name: 'Vijayawada, Andhra Pradesh', hub: 'Capital Region • Live Bookings', badge: 'Live Hub' },
+  { name: 'Visakhapatnam, Andhra Pradesh', hub: 'Coastal Hub • Live Bookings', badge: 'Live Hub' },
+  { name: 'Guntur, Andhra Pradesh', hub: 'Central AP Hub • Live Bookings', badge: 'Live Hub' },
+  { name: 'Tirupati, Andhra Pradesh', hub: 'Rayalaseema Hub • Live Bookings', badge: 'Live Hub' },
+  { name: 'Karimnagar, Telangana', hub: 'Northern Telangana • Live Bookings', badge: 'Live Hub' },
+  { name: 'Khammam, Telangana', hub: 'Eastern Telangana • Live Bookings', badge: 'Live Hub' },
+  { name: 'Nellore, Andhra Pradesh', hub: 'Southern AP Hub • Live Bookings', badge: 'Live Hub' },
+  { name: 'Kurnool, Andhra Pradesh', hub: 'Western AP Hub • Live Bookings', badge: 'Live Hub' },
+  { name: 'Rajahmundry, Andhra Pradesh', hub: 'Godavari Hub • Live Bookings', badge: 'Live Hub' },
   { name: 'Narsampet, Telangana', hub: '~25 km from Warangal • Live Bookings', badge: 'Live Hub' },
   { name: 'Parkal, Warangal', hub: '~35 km from Warangal • Live Bookings', badge: 'Live Hub' },
   { name: 'Bhupalpally, Telangana', hub: '~45 km from Warangal • Live Bookings', badge: 'Live Hub' },
   { name: 'Jangaon, Telangana', hub: '~55 km from Warangal • Live Bookings', badge: 'Live Hub' },
   { name: 'Mahabubabad, Telangana', hub: '~55 km from Warangal • Live Bookings', badge: 'Live Hub' },
   { name: 'Mulugu, Telangana', hub: '~55 km from Warangal • Live Bookings', badge: 'Live Hub' },
-  { name: 'Hyderabad, Telangana', hub: 'Driver dispatch launching soon', badge: 'Coming Soon' },
-  { name: 'Visakhapatnam, Andhra Pradesh', hub: 'Coastal Hub launching soon', badge: 'Coming Soon' },
-  { name: 'Vijayawada, Andhra Pradesh', hub: 'Capital Region launching soon', badge: 'Coming Soon' },
-  { name: 'Karimnagar, Telangana', hub: 'Northern Hub launching soon', badge: 'Coming Soon' },
-  { name: 'Khammam, Telangana', hub: 'Eastern Hub launching soon', badge: 'Coming Soon' },
 ];
 
 const LOCAL_WARANGAL_AREAS = [

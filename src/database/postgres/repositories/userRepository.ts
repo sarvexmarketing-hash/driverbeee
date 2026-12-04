@@ -7,6 +7,10 @@ export interface UserRow {
   email: string | null;
   full_name: string | null;
   password_hash: string | null;
+  google_id?: string | null;
+  avatar_url?: string | null;
+  referral_code?: string | null;
+  referred_by?: string | null;
   role: 'customer' | 'driver' | 'admin';
   is_active: boolean;
   is_verified: boolean;
@@ -31,25 +35,62 @@ export interface DriverProfileRow {
   updated_at: string;
 }
 
+function generateReferralCode(seedName?: string | null): string {
+  const prefix = (seedName || 'DB').replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3) || 'DB';
+  const suffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `${prefix}${suffix}`;
+}
+
 export async function createUser(data: {
   id?: string;
   phone?: string | null;
   email?: string | null;
   full_name?: string | null;
   password_hash?: string | null;
+  google_id?: string | null;
+  avatar_url?: string | null;
+  referral_code?: string | null;
+  referred_by?: string | null;
   role?: 'customer' | 'driver' | 'admin';
   is_verified?: boolean;
 }): Promise<UserRow> {
+  // Prevent duplicate accounts by phone, email, or google_id
+  if (data.phone) {
+    const existingByPhone = await getUserByPhone(data.phone);
+    if (existingByPhone) {
+      return existingByPhone;
+    }
+  }
+  if (data.email) {
+    const existingByEmail = await getUserByEmail(data.email);
+    if (existingByEmail) {
+      return existingByEmail;
+    }
+  }
+
   const id = data.id || `usr_${crypto.randomUUID()}`;
   const role = data.role || 'customer';
   const is_verified = data.is_verified ?? false;
+  const referral_code = data.referral_code || generateReferralCode(data.full_name);
 
   return withPgTransaction(async (client: TransactionClient) => {
     const res = await client.query(
-      `INSERT INTO users (id, phone, email, full_name, password_hash, role, is_verified)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO users (id, phone, email, full_name, password_hash, google_id, avatar_url, referral_code, referred_by, role, is_verified)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *;`,
-      [id, data.phone || null, data.email || null, data.full_name || null, data.password_hash || null, role, is_verified]
+      [
+        id,
+        data.phone || null,
+        data.email || null,
+        data.full_name || null,
+        data.password_hash || null,
+        data.google_id || null,
+        data.avatar_url || null,
+        referral_code,
+        data.referred_by || null,
+        role,
+        is_verified,
+      ]
     );
 
     const user = res.rows[0];
@@ -107,7 +148,7 @@ export async function updateUser(id: string, updates: Partial<UserRow>): Promise
   let index = 1;
 
   for (const [key, val] of Object.entries(updates)) {
-    if (['phone', 'email', 'full_name', 'role', 'is_active', 'is_verified', 'password_hash'].includes(key)) {
+    if (['phone', 'email', 'full_name', 'role', 'is_active', 'is_verified', 'password_hash', 'google_id', 'avatar_url', 'referral_code', 'referred_by'].includes(key)) {
       fields.push(`${key} = $${index++}`);
       values.push(val);
     }

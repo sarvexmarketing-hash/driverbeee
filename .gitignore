@@ -30,4 +30,7 @@ dist-ssr
 
 # Temporary folders & local fallback data
 scratch/
+uploads/
 .driver_applications_fallback.json
+*-release.keystore
+keystore.properties

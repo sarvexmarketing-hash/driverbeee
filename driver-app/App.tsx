@@ -5,16 +5,17 @@ import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { DriverProvider, useDriver } from './src/context/DriverContext';
 import { DriverDashboardScreen } from './src/screens/DriverDashboardScreen';
-import { DriverOnboardingScreen } from './src/screens/DriverOnboardingScreen';
+import { DriverBookingsScreen } from './src/screens/DriverBookingsScreen';
 import { DriverEarningsScreen } from './src/screens/DriverEarningsScreen';
 import { DriverProfileScreen } from './src/screens/DriverProfileScreen';
 import { DriverAuthScreen } from './src/screens/DriverAuthScreen';
 import { BottomNav } from './src/components/BottomNav';
+import { PartnerTab } from './src/types';
 
 const MainNavigator: React.FC = () => {
   const { user } = useAuth();
-  const { activeRide } = useDriver();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'earnings' | 'kyc' | 'profile'>('dashboard');
+  const { activeRide, nearbyRequests } = useDriver();
+  const [activeTab, setActiveTab] = useState<PartnerTab>('home');
 
   if (!user) {
     return <DriverAuthScreen />;
@@ -25,11 +26,9 @@ const MainNavigator: React.FC = () => {
       <StatusBar style="dark" />
 
       <View style={styles.screenContainer}>
-        {activeTab === 'dashboard' && <DriverDashboardScreen />}
+        {activeTab === 'home' && <DriverDashboardScreen onNavigateTab={setActiveTab} />}
+        {activeTab === 'bookings' && <DriverBookingsScreen />}
         {activeTab === 'earnings' && <DriverEarningsScreen />}
-        {activeTab === 'kyc' && (
-          <DriverOnboardingScreen onGoToDashboard={() => setActiveTab('dashboard')} />
-        )}
         {activeTab === 'profile' && <DriverProfileScreen />}
       </View>
 
@@ -37,6 +36,7 @@ const MainNavigator: React.FC = () => {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         hasActiveRide={!!activeRide}
+        nearbyCount={nearbyRequests.length}
       />
     </SafeAreaView>
   );
@@ -57,10 +57,10 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F7F7F5',
   },
   screenContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFD',
+    backgroundColor: '#F7F7F5',
   },
 });

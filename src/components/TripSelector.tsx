@@ -1,4 +1,5 @@
 import React from 'react';
+import { Plane } from 'lucide-react';
 import { TripType } from '../types';
 import { CityIcon, OutsideCityIcon, OneWayIcon } from './CustomTripIcons';
 
@@ -15,20 +16,30 @@ export const TripSelector: React.FC<TripSelectorProps> = ({
 }) => {
   const tripOptions = [
     {
+      id: 'airport' as TripType,
+      title: 'Airport',
+      subtitle: 'Pickup & drop transfers',
+      Icon: ({ className }: { className?: string }) => (
+        <div className={`rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 ${className}`}>
+          <Plane className="w-5 h-5" />
+        </div>
+      ),
+    },
+    {
       id: 'city' as TripType,
-      title: 'Within the City',
+      title: 'In-City',
       subtitle: 'Local rides & errands',
       Icon: CityIcon,
     },
     {
       id: 'outside' as TripType,
-      title: 'Outside City',
+      title: 'Outstation',
       subtitle: 'Outstation trips',
       Icon: OutsideCityIcon,
     },
     {
       id: 'oneway' as TripType,
-      title: 'One Way',
+      title: 'Inter-City (1-way)',
       subtitle: 'Single drop-off trip',
       Icon: OneWayIcon,
     }
@@ -54,8 +65,8 @@ export const TripSelector: React.FC<TripSelectorProps> = ({
         </div>
       </div>
 
-      {/* 3-column Grid */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3.5">
+      {/* 4-column Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3.5">
         {tripOptions.map((trip) => {
           const isSelected = selectedTrip === trip.id;
           const { Icon } = trip;

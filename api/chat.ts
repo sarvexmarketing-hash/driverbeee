@@ -1,12 +1,10 @@
 import {
-  getOrCreateConversationForBooking,
+  getOrCreateConversation,
   getConversationsForUser,
-  sendMessage,
-  getMessages,
-  markMessagesAsRead,
-  setTypingStatus,
-} from '../src/database/mongodb/repositories/chatRepository.ts';
-import { emitRealtimeEvent } from '../src/database/mongodb/pubsub.ts';
+  saveChatMessage,
+  getChatMessages,
+  markChatMessagesAsRead,
+} from '../src/database/postgres/repositories/chatRepository.ts';
 
 export default async function handler(req: any, res: any) {
   const method = req.method || 'GET';
@@ -33,11 +31,12 @@ export default async function handler(req: any, res: any) {
       const { conversationId, userId, bookingId, beforeCursor, limit } = query;
 
       if (conversationId) {
-        const result = await getMessages(conversationId, {
-          beforeCursor,
+        const messages = await getChatMessages({
+          conversationId,
+          beforeCreatedAt: beforeCursor,
           limit: limit ? parseInt(limit, 10) : 50,
         });
-        return sendJson(200, { success: true, ...result });
+        return sendJson(200, { success: true, messages });
       }
 
       if (userId) {
@@ -46,12 +45,14 @@ export default async function handler(req: any, res: any) {
       }
 
       if (bookingId) {
-        const conv = await getOrCreateConversationForBooking(bookingId, [
-          { user_id: query.customerId || 'customer', role: 'customer', name: query.customerName || 'Customer' },
-          { user_id: query.driverId || 'driver', role: 'driver', name: query.driverName || 'Driver' },
-        ]);
-        const result = await getMessages(conv.id);
-        return sendJson(200, { success: true, conversation: conv, ...result });
+        const conv = await getOrCreateConversation({
+          bookingId,
+          creatorId: query.customerId || 'cust_guest',
+          participantIds: [query.driverId || 'driver_guest'],
+          title: `Booking #${bookingId}`,
+        });
+        const messages = await getChatMessages({ conversationId: conv.id });
+        return sendJson(200, { success: true, conversation: conv, messages });
       }
 
       return sendJson(400, { success: false, error: 'Missing required query params (conversationId, userId, or bookingId)' });
@@ -59,7 +60,7 @@ export default async function handler(req: any, res: any) {
 
     // 2. POST /api/chat (Send Message or Start Conversation)
     if (method === 'POST') {
-      const { conversationId, bookingId, senderId, recipientId, content, participants, messageType, attachments } = body;
+      const { conversationId, bookingId, senderId, recipientId, content, participants, messageType, attachmentId } = body;
 
       if (!content || !senderId) {
         return sendJson(400, { success: false, error: 'Missing required fields (senderId, content)' });
@@ -67,13 +68,16 @@ export default async function handler(req: any, res: any) {
 
       let targetConvId = conversationId;
       if (!targetConvId && bookingId) {
-        const conv = await getOrCreateConversationForBooking(
+        const participantList = participants
+          ? participants.map((p: any) => (typeof p === 'string' ? p : p.user_id))
+          : [senderId, recipientId || 'receiver'];
+
+        const conv = await getOrCreateConversation({
           bookingId,
-          participants || [
-            { user_id: senderId, role: 'customer', name: 'Sender' },
-            { user_id: recipientId || 'receiver', role: 'driver', name: 'Receiver' },
-          ]
-        );
+          creatorId: senderId,
+          participantIds: participantList,
+          title: `Booking #${bookingId}`,
+        });
         targetConvId = conv.id;
       }
 
@@ -81,42 +85,28 @@ export default async function handler(req: any, res: any) {
         return sendJson(400, { success: false, error: 'Could not determine conversationId' });
       }
 
-      const message = await sendMessage({
+      const message = await saveChatMessage({
         conversationId: targetConvId,
-        bookingId,
         senderId,
         recipientId,
         content,
-        messageType,
-        attachments,
-      });
-
-      // Emit real-time message event
-      emitRealtimeEvent('chat', {
-        eventType: 'NEW_MESSAGE',
-        conversationId: targetConvId,
-        message,
+        messageType: messageType || 'text',
+        attachmentId,
       });
 
       return sendJson(201, { success: true, message, conversationId: targetConvId });
     }
 
-    // 3. PATCH /api/chat (Mark Read or Typing Status)
+    // 3. PATCH /api/chat (Mark Read)
     if (method === 'PATCH') {
-      const { conversationId, userId, action, isTyping } = body;
+      const { conversationId, userId } = body;
 
       if (!conversationId || !userId) {
         return sendJson(400, { success: false, error: 'Missing required fields (conversationId, userId)' });
       }
 
-      if (action === 'typing') {
-        await setTypingStatus(conversationId, userId, Boolean(isTyping));
-        return sendJson(200, { success: true });
-      }
-
-      // Default: mark as read
-      await markMessagesAsRead(conversationId, userId);
-      return sendJson(200, { success: true, message: 'Messages marked as read' });
+      const readCount = await markChatMessagesAsRead(conversationId, userId);
+      return sendJson(200, { success: true, message: 'Messages marked as read', readCount });
     }
 
     return sendJson(405, { error: 'Method not allowed' });

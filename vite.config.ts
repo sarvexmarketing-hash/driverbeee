@@ -1,10 +1,14 @@
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { attachRealtimeWebSocketServer } from './src/services/realtimeService.ts';
 
 function backendApiPlugin(): Plugin {
   return {
     name: 'backend-api-plugin',
     configureServer(server) {
+      if (server.httpServer) {
+        attachRealtimeWebSocketServer(server.httpServer);
+      }
       server.middlewares.use(async (req, res, next) => {
         const url = req.url || '';
 
@@ -80,8 +84,54 @@ function backendApiPlugin(): Plugin {
           modulePath = '/api/calls.ts';
         } else if (url.startsWith('/api/auth/phone-otp')) {
           modulePath = '/api/auth/phone-otp.ts';
+        } else if (url.startsWith('/api/auth/google')) {
+          modulePath = '/api/auth/google.ts';
         } else if (url.startsWith('/api/auth/token')) {
           modulePath = '/api/auth/token.ts';
+        } else if (url.startsWith('/api/banners')) {
+          modulePath = '/api/banners.ts';
+        } else if (url.startsWith('/api/vehicle-categories')) {
+          modulePath = '/api/vehicle-categories.ts';
+        } else if (url.startsWith('/api/referrals')) {
+          modulePath = '/api/referrals.ts';
+        } else if (url.startsWith('/api/locations')) {
+          modulePath = '/api/locations.ts';
+        } else if (url.startsWith('/api/notifications')) {
+          modulePath = '/api/notifications.ts';
+        } else if (url.startsWith('/api/admin/overview')) {
+          modulePath = '/api/admin/overview.ts';
+        } else if (url.startsWith('/api/files')) {
+          modulePath = '/api/files.ts';
+        } else if (url.startsWith('/api/matching')) {
+          modulePath = '/api/matching.ts';
+        } else if (url.startsWith('/api/scheduled-rides')) {
+          modulePath = '/api/scheduled-rides.ts';
+        } else if (url.startsWith('/api/safety')) {
+          modulePath = '/api/safety.ts';
+        } else if (url.startsWith('/api/trip-shares')) {
+          modulePath = '/api/trip-shares.ts';
+        } else if (url.startsWith('/api/ratings')) {
+          modulePath = '/api/ratings.ts';
+        } else if (url.startsWith('/api/incentives')) {
+          modulePath = '/api/incentives.ts';
+        } else if (url.startsWith('/api/demand')) {
+          modulePath = '/api/demand.ts';
+        } else if (url.startsWith('/api/fleets')) {
+          modulePath = '/api/fleets.ts';
+        } else if (url.startsWith('/api/corporate')) {
+          modulePath = '/api/corporate.ts';
+        } else if (url.startsWith('/api/fraud')) {
+          modulePath = '/api/fraud.ts';
+        } else if (url.startsWith('/api/ai-assistant')) {
+          modulePath = '/api/ai-assistant.ts';
+        } else if (url.startsWith('/api/driver-kyc')) {
+          modulePath = '/api/driver-kyc.ts';
+        } else if (url.startsWith('/api/finance')) {
+          modulePath = '/api/finance.ts';
+        } else if (url.startsWith('/api/dispatch')) {
+          modulePath = '/api/dispatch.ts';
+        } else if (url.startsWith('/api/rides/') || url.startsWith('/rides/')) {
+          modulePath = '/api/rides.ts';
         }
 
         if (modulePath) {
@@ -120,7 +170,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-supabase': ['@supabase/supabase-js'],
           'vendor-icons': ['lucide-react'],
         }
       }

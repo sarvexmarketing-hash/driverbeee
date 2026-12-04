@@ -485,3 +485,155 @@ test('35. WhatsApp notification helper gracefully handles unconfigured state wit
     assert.fail(`Should not have thrown: ${e.message}`);
   }
 });
+
+// ── 36. E2E: Aadhaar + Driving Licence Submission -> Admin Portal -> Approve ──
+test('36. E2E: Driver submits Aadhaar + Driving Licence (no PAN), Admin Portal shows them and approves', async () => {
+  const { getMongoDb, closeMongoConnection } = await import('../src/database/mongodb/connection.ts');
+  const { createUserInDb } = await import('../src/database/mongodb/repositories/userRepository.ts');
+  const { default: appHandler } = await import('../api/driver-applications/index.ts');
+  const { default: uploadHandler } = await import('../api/driver-applications/upload-document.ts');
+  const { default: adminHandler } = await import('../api/admin/driver-applications.ts');
+
+  await getMongoDb();
+
+  try {
+    const mockRes = () => {
+      const res = {
+        statusCode: 200,
+        headers: {},
+        body: null,
+        status(code) {
+          this.statusCode = code;
+          return this;
+        },
+        setHeader(k, v) {
+          this.headers[k] = v;
+          return this;
+        },
+        json(payload) {
+          this.body = payload;
+          return this;
+        },
+      };
+      return res;
+    };
+
+    const userId = `usr_kyc_e2e_${Date.now()}`;
+    await createUserInDb({
+      id: userId,
+      full_name: 'Kiran Rao',
+      phone: '+91 98480 99887',
+      email: 'kiran.driver@example.com',
+      role: 'customer',
+      wallet_balance: 0,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    // 1. Submit application via /api/driver-applications
+    const createRes = mockRes();
+    await appHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          user_id: userId,
+          full_name: 'Kiran Rao',
+          phone: '+91 98480 99887',
+          email: 'kiran.driver@example.com',
+          city: 'Warangal',
+          state: 'Telangana',
+          experience_years: 4,
+          vehicle_types: ['SUV', 'Sedan'],
+          availability_status: 'AVAILABLE',
+        },
+      },
+      createRes
+    );
+
+    assert.equal(createRes.statusCode, 201);
+    assert.ok(createRes.body?.application?.id, 'Created application ID should be returned');
+    const appId = createRes.body.application.id;
+
+    // 2. Upload Aadhaar Card & Driving Licence (PAN intentionally omitted)
+    const imgBuf = await createSyntheticImage(800, 600, 'jpeg');
+    const dataUrl = `data:image/jpeg;base64,${imgBuf.toString('base64')}`;
+
+    const aadhaarRes = mockRes();
+    await uploadHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          applicationId: appId,
+          documentType: 'AADHAAR',
+          documentNumber: '451288901234',
+          fileBase64: dataUrl,
+          originalFilename: 'aadhaar.jpg',
+        },
+      },
+      aadhaarRes
+    );
+    assert.equal(aadhaarRes.statusCode, 201);
+    assert.equal(aadhaarRes.body?.success, true);
+
+    const dlRes = mockRes();
+    await uploadHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          applicationId: appId,
+          documentType: 'DRIVING_LICENSE',
+          documentNumber: 'TS03-2018-0041234',
+          fileBase64: dataUrl,
+          originalFilename: 'dl.jpg',
+        },
+      },
+      dlRes
+    );
+    assert.equal(dlRes.statusCode, 201);
+    assert.equal(dlRes.body?.success, true);
+
+    // 3. Verify Admin Portal listing returns applicant with Aadhaar + DL masked numbers & URLs
+    const adminListRes = mockRes();
+    await adminHandler(
+      {
+        method: 'GET',
+        headers: {},
+        query: { status: 'ALL' },
+      },
+      adminListRes
+    );
+    assert.equal(adminListRes.statusCode, 200);
+    const foundApp = (adminListRes.body?.applications || []).find((a) => a.id === appId);
+    assert.ok(foundApp, 'Admin portal must return newly submitted driver application');
+    const aadhaarDoc = foundApp.documents.find((d) => d.document_type === 'AADHAAR');
+    const dlDoc = foundApp.documents.find((d) => d.document_type === 'DRIVING_LICENSE');
+    assert.ok(aadhaarDoc, 'Aadhaar document must be visible in Admin Portal');
+    assert.ok(dlDoc, 'Driving Licence document must be visible in Admin Portal');
+    assert.ok(aadhaarDoc.document_number_masked?.includes('1234'), 'Masked Aadhaar number must be visible');
+    assert.ok(dlDoc.document_number_masked?.includes('1234'), 'Masked DL number must be visible');
+    assert.ok(aadhaarDoc.thumbnail_url || aadhaarDoc.signed_url, 'Aadhaar preview URL must be populated');
+    assert.ok(dlDoc.thumbnail_url || dlDoc.signed_url, 'DL preview URL must be populated');
+
+    // 4. Approve application without PAN -> should succeed because Aadhaar + DL are both uploaded
+    const approveRes = mockRes();
+    await adminHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          action: 'APPROVE_APPLICATION',
+          applicationId: appId,
+          adminId: 'admin_test_01',
+        },
+      },
+      approveRes
+    );
+    assert.equal(approveRes.statusCode, 200, JSON.stringify(approveRes.body));
+    assert.equal(approveRes.body?.success, true);
+  } finally {
+    await closeMongoConnection();
+  }
+});

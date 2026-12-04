@@ -1,22 +1,38 @@
-import { createClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DriverMobileQueryBuilder, DriverMobileRealtimeChannel } from './apiClient';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://your-project-ref.supabase.co';
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'your-supabase-anon-key';
+const AUTH_KEY = 'driverbee_driver_auth';
 
-const rawSupabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    storage: AsyncStorage,
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: false,
+export const nativeDriverAuth = {
+  async getSession() {
+    try {
+      const raw = await AsyncStorage.getItem(AUTH_KEY);
+      return { data: { session: raw ? JSON.parse(raw) : null }, error: null };
+    } catch {
+      return { data: { session: null }, error: null };
+    }
   },
-});
+  async signOut() {
+    await AsyncStorage.removeItem(AUTH_KEY);
+    return { error: null };
+  },
+  onAuthStateChange(callback: (event: string, session: any) => void) {
+    (async () => {
+      const { data } = await nativeDriverAuth.getSession();
+      callback(data.session ? 'INITIAL_SESSION' : 'NO_SESSION', data.session);
+    })();
+    return { data: { subscription: { unsubscribe: () => {} } } };
+  },
+};
 
 export const supabase = {
-  auth: rawSupabase.auth,
-  storage: rawSupabase.storage,
+  auth: nativeDriverAuth,
+  storage: {
+    from: (_bucket: string) => ({
+      getPublicUrl: (path: string) => ({ data: { publicUrl: `/api/files?id=${path}` } }),
+      createSignedUrl: async (path: string) => ({ data: { signedUrl: `/api/files?id=${path}` }, error: null }),
+    }),
+  },
   from: (table: string) => new DriverMobileQueryBuilder(table),
   channel: (name: string) => new DriverMobileRealtimeChannel(name),
   removeChannel: (ch: any) => ch?.destroy?.(),

@@ -7,8 +7,10 @@ import {
   deleteDriverInDb,
 } from '../src/database/mongodb/repositories/driverRepository.ts';
 import type { DriverDoc } from '../src/database/mongodb/models.ts';
+import { enforceRole, applySecurityHeaders } from '../src/services/authMiddleware.ts';
 
 export default async function handler(req: any, res: any) {
+  applySecurityHeaders(res);
   const method = req.method || 'GET';
 
   const sendJson = (status: number, data: any) => {
@@ -47,6 +49,8 @@ export default async function handler(req: any, res: any) {
     // POST /api/drivers (Create Driver)
     // ───────────────────────────────────────────────────────────────────────────
     if (method === 'POST') {
+      const auth = enforceRole(req, res, ['admin', 'driver']);
+      if (!auth.authorized) return;
       const payload = req.body || {};
 
       if (!payload.name || !payload.phone) {
@@ -77,11 +81,67 @@ export default async function handler(req: any, res: any) {
     // PATCH /api/drivers (Update Driver / Duty Toggle)
     // ───────────────────────────────────────────────────────────────────────────
     if (method === 'PATCH' || method === 'PUT') {
+      const auth = enforceRole(req, res, ['driver', 'admin']);
+      if (!auth.authorized) return;
       const payload = req.body || {};
       const driverId = payload.id || query.id;
 
       if (!driverId) {
         return sendJson(400, { success: false, error: 'Missing driver ID' });
+      }
+
+      if (payload.action === 'heartbeat') {
+        const isOnDuty = typeof payload.is_on_duty === 'boolean' ? payload.is_on_duty : true;
+        const isAvailable = typeof payload.is_available === 'boolean' ? payload.is_available : isOnDuty;
+        const vehicleType = String(payload.vehicle_type || payload.vehicleType || 'sedan').toLowerCase();
+        const pushToken = payload.push_token || payload.pushToken || null;
+        const lat = payload.latitude !== undefined ? Number(payload.latitude) : null;
+        const lng = payload.longitude !== undefined ? Number(payload.longitude) : null;
+
+        try {
+          const { getPostgresPool, pgQuery } = await import('../src/database/postgres/connection.ts');
+          await getPostgresPool();
+          await pgQuery(
+            `INSERT INTO users (id, full_name, phone, role)
+             VALUES ($1, $2, $3, 'driver')
+             ON CONFLICT (id) DO NOTHING;`,
+            [driverId, payload.name || 'DriverBee Partner', payload.phone || `+91 98${String(Date.now()).slice(-8)}`]
+          );
+          await pgQuery(
+            `INSERT INTO driver_profiles (id, user_id, is_on_duty, area)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id) DO UPDATE SET is_on_duty = $3, updated_at = CURRENT_TIMESTAMP;`,
+            [`dp_${driverId}`, driverId, isOnDuty, payload.area || 'Telangana & AP']
+          );
+          await pgQuery(
+            `INSERT INTO driver_availability (
+               id, driver_id, is_online, is_available, vehicle_type, status,
+               push_token, last_location_lat, last_location_lng, last_heartbeat_at
+             )
+             VALUES ($1, $2, $3, $4, $5, 'ACTIVE', $6, $7, $8, CURRENT_TIMESTAMP)
+             ON CONFLICT (driver_id) DO UPDATE SET
+               is_online = EXCLUDED.is_online,
+               is_available = EXCLUDED.is_available,
+               vehicle_type = COALESCE(EXCLUDED.vehicle_type, driver_availability.vehicle_type),
+               push_token = COALESCE(EXCLUDED.push_token, driver_availability.push_token),
+               last_location_lat = COALESCE(EXCLUDED.last_location_lat, driver_availability.last_location_lat),
+               last_location_lng = COALESCE(EXCLUDED.last_location_lng, driver_availability.last_location_lng),
+               last_heartbeat_at = CURRENT_TIMESTAMP;`,
+            [`dav_${driverId}`, driverId, isOnDuty, isAvailable, vehicleType, pushToken, lat, lng]
+          );
+        } catch (hbErr: any) {
+          console.warn('[DriverBee Drivers API] Heartbeat sync notice:', hbErr.message);
+        }
+
+        return sendJson(200, {
+          success: true,
+          driverId,
+          is_on_duty: isOnDuty,
+          is_available: isAvailable,
+          vehicle_type: vehicleType,
+          latitude: lat,
+          longitude: lng,
+        });
       }
 
       if (payload.action === 'toggle-duty' || typeof payload.is_on_duty === 'boolean') {
@@ -112,6 +172,8 @@ export default async function handler(req: any, res: any) {
     // DELETE /api/drivers
     // ───────────────────────────────────────────────────────────────────────────
     if (method === 'DELETE') {
+      const auth = enforceRole(req, res, ['admin']);
+      if (!auth.authorized) return;
       const driverId = query.id || req.body?.id;
       if (!driverId) {
         return sendJson(400, { success: false, error: 'Missing driver ID' });

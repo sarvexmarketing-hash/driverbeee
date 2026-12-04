@@ -33,13 +33,13 @@ export const ComingSoonModal: React.FC<ComingSoonModalProps> = ({
 
           <Text style={styles.title}>Coming Soon to {cityName}!</Text>
           <Text style={styles.desc}>
-            DriverBee is expanding across Telangana and Andhra Pradesh soon! Currently, professional driver pickups are active exclusively with pickup originating from <Text style={{ fontWeight: '800', color: COLORS.navy[950] }}>Warangal (Tri-City)</Text>.
+            DriverBee is active across all major cities and districts in <Text style={{ fontWeight: '800', color: COLORS.navy[950] }}>Telangana and Andhra Pradesh</Text>! We are expanding to other states soon.
           </Text>
 
           <View style={styles.infoBox}>
             <MapPin size={16} color={COLORS.bee[600]} />
             <Text style={styles.infoText}>
-              You can still book chauffeurs for outstation trips traveling to {cityName}, provided the journey starts in Warangal.
+              You can book professional chauffeurs anywhere in Telangana and Andhra Pradesh for city and outstation journeys.
             </Text>
           </View>
 
@@ -51,7 +51,7 @@ export const ComingSoonModal: React.FC<ComingSoonModalProps> = ({
             }}
             activeOpacity={0.85}
           >
-            <Text style={styles.switchText}>Switch Pickup to Warangal</Text>
+            <Text style={styles.switchText}>Switch to Telangana / Andhra Pradesh</Text>
             <ArrowRight size={18} color="#FFFFFF" />
           </TouchableOpacity>
 

@@ -311,7 +311,7 @@ export async function updateDriverPayoutStatus(params: {
     if (params.status === 'completed') {
       await client.query(
         `UPDATE driver_payouts
-         SET status = 'completed', processed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         SET status = 'completed', updated_at = CURRENT_TIMESTAMP
          WHERE id = $1;`,
         [params.payoutId]
       );

@@ -9,10 +9,11 @@ interface DocumentUploadCardProps {
   type: DocumentType;
   title: string;
   subtitle: string;
+  required?: boolean;
   documentNumber: string;
   onNumberChange: (num: string) => void;
   photoUri: string | null;
-  onPhotoSelected: (uri: string) => void;
+  onPhotoSelected: (uri: string, base64DataUrl?: string) => void;
   status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RESUBMISSION_REQUIRED';
   rejectionNote?: string;
   onResubmit?: () => void;
@@ -22,6 +23,7 @@ export const DocumentUploadCard: React.FC<DocumentUploadCardProps> = ({
   type,
   title,
   subtitle,
+  required = true,
   documentNumber,
   onNumberChange,
   photoUri,
@@ -40,9 +42,12 @@ export const DocumentUploadCard: React.FC<DocumentUploadCardProps> = ({
             const res = await ImagePicker.launchCameraAsync({
               quality: 0.7,
               allowsEditing: true,
+              base64: true,
             });
             if (!res.canceled && res.assets && res.assets[0].uri) {
-              onPhotoSelected(res.assets[0].uri);
+              const asset = res.assets[0];
+              const b64 = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : undefined;
+              onPhotoSelected(asset.uri, b64);
             }
           }
         },
@@ -55,9 +60,12 @@ export const DocumentUploadCard: React.FC<DocumentUploadCardProps> = ({
             const res = await ImagePicker.launchImageLibraryAsync({
               quality: 0.7,
               allowsEditing: true,
+              base64: true,
             });
             if (!res.canceled && res.assets && res.assets[0].uri) {
-              onPhotoSelected(res.assets[0].uri);
+              const asset = res.assets[0];
+              const b64 = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : undefined;
+              onPhotoSelected(asset.uri, b64);
             }
           }
         },
@@ -71,7 +79,14 @@ export const DocumentUploadCard: React.FC<DocumentUploadCardProps> = ({
       {/* Header */}
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.title}>
+            {title}{' '}
+            {!status && (
+              <Text style={{ color: required ? '#DC2626' : COLORS.navy[400], fontSize: 11 }}>
+                {required ? '*' : '(Optional)'}
+              </Text>
+            )}
+          </Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
         </View>
 

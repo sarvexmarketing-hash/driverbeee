@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,190 +6,558 @@ import {
   StyleSheet,
   TouchableOpacity,
   Switch,
+  Modal,
   Image,
+  Animated,
+  Easing,
+  RefreshControl,
+  ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import {
   Car,
   Star,
+  Bell,
+  X,
   CheckCircle2,
-  TrendingUp,
-  Clock,
   MapPin,
-  Sparkles,
-  Radio,
-  Plus,
+  Wifi,
+  WifiOff,
+  ChevronRight,
+  Calendar,
+  Navigation,
+  Wallet,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react-native';
-import { COLORS, SHADOWS } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useDriver } from '../context/DriverContext';
 import { DriverBeeLogo } from '../components/DriverBeeLogo';
 import { ActiveRideCard } from '../components/ActiveRideCard';
 import { IncomingJobModal } from '../components/IncomingJobModal';
-import { formatDisplayDate } from '../types';
+import {
+  NearbyBookingCard,
+  UpcomingBookingCard,
+  RecentTripRow,
+  BookingDetailModal,
+} from '../components/BookingCards';
+import { DriverBooking, PartnerTab } from '../types';
 
-export const DriverDashboardScreen: React.FC = () => {
-  const { driverProfile, toggleDuty } = useAuth();
+interface DriverDashboardScreenProps {
+  onNavigateTab?: (tab: PartnerTab) => void;
+}
+
+export const DriverDashboardScreen: React.FC<DriverDashboardScreenProps> = ({
+  onNavigateTab,
+}) => {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 360;
+
+  const { driverProfile, application, toggleDuty } = useAuth();
   const {
     activeRide,
     pendingRequest,
+    nearbyRequests,
+    isAccepting,
+    isInitialLoading,
+    isRefreshing,
+    fetchError,
+    isOffline,
+    wsConnected,
+    locationPermission,
+    notifications,
+    unreadNotificationsCount,
     upcomingTrips,
     completedTrips,
+    earningsStats,
     acceptBooking,
     declineBooking,
     completeRide,
-    simulateIncomingBooking,
+    refreshDriverBookings,
+    requestLocationPermission,
   } = useDriver();
+
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [selectedDetailTrip, setSelectedDetailTrip] = useState<DriverBooking | null>(null);
 
   const isOnDuty = driverProfile?.isOnDuty ?? true;
 
+  // Lightweight online radar pulse + availability activation animation
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const cardScaleAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!isOnDuty) {
+      pulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.55,
+          duration: 1200,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isOnDuty]);
+
+  const handleToggleDuty = async (next: boolean) => {
+    Animated.sequence([
+      Animated.timing(cardScaleAnim, { toValue: 0.985, duration: 90, useNativeDriver: true }),
+      Animated.spring(cardScaleAnim, { toValue: 1, tension: 85, friction: 8, useNativeDriver: true }),
+    ]).start();
+    await toggleDuty(next);
+  };
+
+  const initials = (driverProfile?.name || 'DB')
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <View style={styles.container}>
-      {/* Top Header */}
+      {/* Premium Sticky Header */}
       <View style={styles.header}>
-        <DriverBeeLogo height={28} />
+        <DriverBeeLogo height={27} />
 
-        {/* Duty Toggle */}
-        <View style={styles.dutyContainer}>
-          <Text style={[styles.dutyText, isOnDuty ? styles.dutyOnText : styles.dutyOffText]}>
-            {isOnDuty ? 'ON DUTY' : 'OFF DUTY'}
-          </Text>
-          <Switch
-            value={isOnDuty}
-            onValueChange={toggleDuty}
-            trackColor={{ false: COLORS.navy[200], true: '#A7F3D0' }}
-            thumbColor={isOnDuty ? COLORS.status.success : COLORS.navy[400]}
-          />
+        <View style={styles.headerRight}>
+          {/* Unread Notifications Bell */}
+          <TouchableOpacity
+            onPress={() => setIsNotifOpen(true)}
+            style={styles.iconBtn}
+            accessibilityLabel="Open driver notifications"
+          >
+            <Bell size={19} color="#0A0A0A" />
+            {unreadNotificationsCount > 0 && (
+              <View style={styles.unreadBadge}>
+                <Text style={styles.unreadBadgeText}>
+                  {Math.min(9, unreadNotificationsCount)}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Driver Avatar -> Profile Tab */}
+          <TouchableOpacity
+            onPress={() => onNavigateTab?.('profile')}
+            style={styles.avatarBtn}
+            accessibilityLabel="Open driver profile"
+          >
+            {driverProfile?.photoUrl ? (
+              <Image source={{ uri: driverProfile.photoUrl }} style={styles.avatarImg} />
+            ) : (
+              <Text style={styles.avatarInitials}>{initials}</Text>
+            )}
+            <View
+              style={[
+                styles.avatarStatusDot,
+                { backgroundColor: isOnDuty ? '#10B981' : '#9CA3AF' },
+              ]}
+            />
+          </TouchableOpacity>
+
+          {/* Prominent Online/Offline Switch */}
+          <View style={[styles.switchPill, isOnDuty ? styles.switchPillOn : styles.switchPillOff]}>
+            <Text style={[styles.switchLabel, isOnDuty ? styles.switchLabelOn : styles.switchLabelOff]}>
+              {isOnDuty ? 'ONLINE' : 'OFFLINE'}
+            </Text>
+            <Switch
+              value={isOnDuty}
+              onValueChange={handleToggleDuty}
+              trackColor={{ false: '#D1D5DB', true: '#A7F3D0' }}
+              thumbColor={isOnDuty ? '#059669' : '#6B7280'}
+            />
+          </View>
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {/* Active Ride Card */}
-        {activeRide && (
-          <ActiveRideCard
-            booking={activeRide}
-            onComplete={() => completeRide(activeRide.id)}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => refreshDriverBookings(true)}
+            colors={['#FBBF24']}
+            tintColor="#FBBF24"
           />
+        }
+      >
+        {/* Offline / Backend Error Banner */}
+        {(isOffline || fetchError) && (
+          <View style={styles.errorBanner}>
+            <AlertTriangle size={16} color="#92400E" />
+            <Text style={styles.errorBannerText}>
+              {fetchError || 'Network offline. Reconnecting to dispatch server...'}
+            </Text>
+            <TouchableOpacity onPress={() => refreshDriverBookings(true)} style={styles.retryLink}>
+              <Text style={styles.retryLinkText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
         )}
 
-        {/* Duty Status Banner */}
-        <View style={[styles.dutyBanner, isOnDuty ? styles.dutyBannerOn : styles.dutyBannerOff]}>
-          <View style={[styles.dutyDot, { backgroundColor: isOnDuty ? COLORS.status.success : COLORS.navy[400] }]} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.dutyBannerTitle}>
-              {isOnDuty ? 'You Are Online & Available' : 'You Are Offline'}
+        {/* Driver Verification CTA Banner when Aadhaar / DL verification is not yet approved */}
+        {application?.status !== 'APPROVED' && driverProfile?.verificationStatus !== 'APPROVED' && (
+          <TouchableOpacity
+            style={[styles.errorBanner, { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' }]}
+            onPress={() => onNavigateTab?.('profile')}
+            activeOpacity={0.85}
+          >
+            <ShieldCheck size={18} color="#B45309" />
+            <Text style={[styles.errorBannerText, { color: '#78350F', fontWeight: '800' }]}>
+              {!application
+                ? 'Verification required: Submit your Aadhaar Card & Driving License to get approved.'
+                : `Verification ${application.status.replace(/_/g, ' ')}: View Aadhaar & Driving License status.`}
             </Text>
-            <Text style={styles.dutyBannerSub}>
-              {isOnDuty
-                ? 'Ready to receive immediate and scheduled bookings in Warangal.'
-                : 'Turn on duty to start receiving ride requests.'}
-            </Text>
+            <View style={styles.retryLink}>
+              <Text style={styles.retryLinkText}>{!application ? 'Apply' : 'View'}</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* Active Ride Card when in-progress */}
+        {activeRide && (
+          <View style={styles.section}>
+            <ActiveRideCard booking={activeRide} onComplete={() => completeRide(activeRide.id)} />
+          </View>
+        )}
+
+        {/* 1. Prominent Availability Status Card */}
+        <Animated.View
+          style={[
+            styles.availabilityCard,
+            isOnDuty ? styles.availabilityOn : styles.availabilityOff,
+            { transform: [{ scale: cardScaleAnim }] },
+          ]}
+        >
+          <View style={styles.availTopRow}>
+            <View style={styles.pulseWrapper}>
+              {isOnDuty && (
+                <Animated.View
+                  style={[
+                    styles.pulseRing,
+                    {
+                      transform: [{ scale: pulseAnim }],
+                      opacity: pulseAnim.interpolate({
+                        inputRange: [1, 1.55],
+                        outputRange: [0.55, 0],
+                      }),
+                    },
+                  ]}
+                />
+              )}
+              <View
+                style={[
+                  styles.statusCoreDot,
+                  { backgroundColor: isOnDuty ? '#10B981' : '#9CA3AF' },
+                ]}
+              />
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.availTitle, !isOnDuty && { color: '#1F2937' }]}>
+                {isOnDuty ? 'You are Online & Receiving Rides' : 'You are Offline'}
+              </Text>
+              <Text style={[styles.availSub, !isOnDuty && { color: '#6B7280' }]}>
+                {isOnDuty
+                  ? `Nearby alerts active • ${driverProfile?.area || 'Warangal & Telangana'}`
+                  : 'Go Online above to receive nearby customer ride alerts'}
+              </Text>
+            </View>
           </View>
 
-          {/* Test Dispatch Simulator for verification */}
-          {isOnDuty && !activeRide && (
+          {/* Telemetry Status Chips Row */}
+          <View style={styles.telemetryChipsRow}>
+            <View style={[styles.chipBadge, isOffline ? styles.chipWarn : styles.chipNeutral]}>
+              {isOffline ? (
+                <WifiOff size={12} color="#B45309" />
+              ) : (
+                <Wifi size={12} color={wsConnected ? '#059669' : '#4B5563'} />
+              )}
+              <Text style={[styles.chipText, wsConnected && !isOffline && { color: '#047857' }]}>
+                {isOffline ? 'Offline' : wsConnected ? 'Realtime WS' : 'Live Sync'}
+              </Text>
+            </View>
+
             <TouchableOpacity
-              style={styles.testDispatchBtn}
-              onPress={simulateIncomingBooking}
-              activeOpacity={0.8}
+              style={[
+                styles.chipBadge,
+                locationPermission === 'granted' ? styles.chipNeutral : styles.chipWarn,
+              ]}
+              onPress={locationPermission !== 'granted' ? requestLocationPermission : undefined}
+              activeOpacity={locationPermission !== 'granted' ? 0.75 : 1}
             >
-              <Radio size={14} color={COLORS.bee[900]} />
-              <Text style={styles.testDispatchText}>Simulate Job</Text>
+              <Navigation
+                size={12}
+                color={locationPermission === 'granted' ? '#059669' : '#B45309'}
+              />
+              <Text
+                style={[
+                  styles.chipText,
+                  locationPermission === 'granted' ? { color: '#047857' } : { color: '#92400E' },
+                ]}
+              >
+                {locationPermission === 'granted' ? 'GPS Ready' : 'Enable GPS →'}
+              </Text>
             </TouchableOpacity>
-          )}
-        </View>
 
-        {/* Performance KPI Summary Cards */}
-        <View style={styles.statsSection}>
-          <Text style={styles.sectionHeading}>TODAY'S PERFORMANCE</Text>
-          <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Today's Earnings</Text>
-              <Text style={styles.statValEarnings}>₹{driverProfile?.todayEarnings || 0}</Text>
-              <Text style={styles.statSub}>100% Payout</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Trips Completed</Text>
-              <Text style={styles.statVal}>{completedTrips.length}</Text>
-              <Text style={styles.statSub}>Total: {driverProfile?.tripsCount || 1420}</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Chauffeur Rating</Text>
-              <View style={styles.ratingRow}>
-                <Star size={16} color="#F59E0B" fill="#F59E0B" />
-                <Text style={styles.ratingText}>{driverProfile?.rating || '4.95'}</Text>
-              </View>
-              <Text style={styles.statSub}>Top 5% Partner</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Acceptance Rate</Text>
-              <Text style={styles.statVal}>{driverProfile?.acceptanceRate || 98}%</Text>
-              <Text style={styles.statSub}>Super Chauffeur</Text>
+            <View style={styles.chipBadge}>
+              <MapPin size={12} color="#374151" />
+              <Text style={styles.chipText} numberOfLines={1}>
+                {(driverProfile?.area || 'Telangana & AP').split('&')[0].trim()}
+              </Text>
             </View>
           </View>
-        </View>
+        </Animated.View>
 
-        {/* Assigned & Upcoming Trips */}
+        {/* 2. Nearby Booking Requests Section (Most Prominent Action Feed) */}
         <View style={styles.section}>
-          <Text style={styles.sectionHeading}>UPCOMING ASSIGNED TRIPS ({upcomingTrips.length})</Text>
-          {upcomingTrips.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Car size={32} color={COLORS.navy[300]} />
-              <Text style={styles.emptyCardText}>No upcoming bookings assigned yet.</Text>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleGroup}>
+              <View style={[styles.yellowAccentBar]} />
+              <Text style={styles.sectionTitle}>Nearby Ride Requests</Text>
+              {nearbyRequests.length > 0 && (
+                <View style={styles.countPill}>
+                  <Text style={styles.countPillText}>{nearbyRequests.length}</Text>
+                </View>
+              )}
+            </View>
+            <TouchableOpacity onPress={() => onNavigateTab?.('bookings')}>
+              <Text style={styles.linkAction}>View feed →</Text>
+            </TouchableOpacity>
+          </View>
+
+          {isInitialLoading ? (
+            <View style={styles.loadingCard}>
+              <ActivityIndicator size="small" color="#F59E0B" />
+              <Text style={styles.loadingText}>Checking nearby customer requests...</Text>
+            </View>
+          ) : !isOnDuty ? (
+            <View style={styles.emptyNoticeCard}>
+              <Text style={styles.emptyNoticeTitle}>Dispatch Alerts Paused</Text>
+              <Text style={styles.emptyNoticeSub}>
+                Switch to Online in the header to immediately receive nearby ride alerts.
+              </Text>
+            </View>
+          ) : activeRide ? (
+            <View style={styles.emptyNoticeCard}>
+              <ShieldCheck size={20} color="#059669" />
+              <Text style={styles.emptyNoticeTitle}>Busy on Active Ride #{activeRide.id}</Text>
+              <Text style={styles.emptyNoticeSub}>
+                New dispatch offers pause automatically until you complete the current trip.
+              </Text>
+            </View>
+          ) : nearbyRequests.length === 0 ? (
+            <View style={styles.emptyNoticeCard}>
+              <Car size={24} color="#F59E0B" />
+              <Text style={styles.emptyNoticeTitle}>Scanning Within Radius...</Text>
+              <Text style={styles.emptyNoticeSub}>
+                Listening for customer requests near you. New trips pop up automatically with payout and pickup distance.
+              </Text>
             </View>
           ) : (
-            upcomingTrips.map((trip) => (
-              <View key={trip.id} style={styles.tripCard}>
-                <View style={styles.tripHeader}>
-                  <Text style={styles.tripId}>{trip.id}</Text>
-                  <Text style={styles.tripFare}>₹{trip.driverEarnings}</Text>
-                </View>
-                <View style={styles.tripDetails}>
-                  <Text style={styles.tripMeta}>
-                    {formatDisplayDate(trip.date)} at {trip.time} ({trip.duration}h)
-                  </Text>
-                  <Text style={styles.tripPickup} numberOfLines={1}>
-                    Pickup: {trip.pickupAddress}
-                  </Text>
-                  <Text style={styles.tripVehicle}>
-                    Car: {trip.carModel} ({trip.carPlate})
-                  </Text>
-                </View>
-              </View>
-            ))
+            <View style={{ gap: 12 }}>
+              {nearbyRequests.map((req) => (
+                <NearbyBookingCard
+                  key={req.id}
+                  booking={req}
+                  isAccepting={isAccepting}
+                  onAccept={acceptBooking}
+                  onDecline={declineBooking}
+                />
+              ))}
+            </View>
           )}
         </View>
 
-        {/* Completed Ride History */}
+        {/* 3. Premium Earnings Overview Card (100% Backend-Derived) */}
         <View style={styles.section}>
-          <Text style={styles.sectionHeading}>RECENTLY COMPLETED RIDES</Text>
-          {completedTrips.slice(0, 3).map((trip) => (
-            <View key={trip.id} style={styles.completedCard}>
-              <View style={{ flex: 1 }}>
-                <View style={styles.completedTop}>
-                  <Text style={styles.completedId}>{trip.id}</Text>
-                  <View style={styles.completedBadge}>
-                    <Text style={styles.completedBadgeText}>COMPLETED</Text>
-                  </View>
-                </View>
-                <Text style={styles.completedMeta}>
-                  {trip.customerName} • {trip.duration}h {trip.tripType}
+          <View style={styles.earningsCard}>
+            <View style={styles.earningsTopRow}>
+              <View>
+                <Text style={styles.earningsLabel}>TODAY'S EARNINGS</Text>
+                <Text style={styles.earningsHero}>
+                  ₹{earningsStats.todayEarnings.toLocaleString('en-IN')}
                 </Text>
               </View>
-              <Text style={styles.completedFare}>+₹{trip.driverEarnings}</Text>
+              <TouchableOpacity
+                style={styles.historyBtn}
+                onPress={() => onNavigateTab?.('earnings')}
+                activeOpacity={0.85}
+              >
+                <Wallet size={14} color="#0A0A0A" />
+                <Text style={styles.historyBtnText}>Earnings History</Text>
+                <ChevronRight size={14} color="#0A0A0A" />
+              </TouchableOpacity>
             </View>
-          ))}
+
+            {/* 4-Metric Responsive Grid */}
+            <View style={[styles.kpiGrid, isCompact && { gap: 8 }]}>
+              <View style={styles.kpiItem}>
+                <Text style={styles.kpiVal}>{earningsStats.completedTotalCount}</Text>
+                <Text style={styles.kpiKey}>Completed Trips</Text>
+              </View>
+              <View style={styles.kpiDivider} />
+              <View style={styles.kpiItem}>
+                <Text style={styles.kpiVal}>{upcomingTrips.length}</Text>
+                <Text style={styles.kpiKey}>Upcoming</Text>
+              </View>
+              <View style={styles.kpiDivider} />
+              <View style={styles.kpiItem}>
+                <View style={styles.ratingInline}>
+                  <Star size={14} color="#FBBF24" fill="#FBBF24" />
+                  <Text style={styles.kpiVal}>{Number(driverProfile?.rating || 4.95).toFixed(2)}</Text>
+                </View>
+                <Text style={styles.kpiKey}>Rating</Text>
+              </View>
+            </View>
+
+            {/* Weekly Earnings Preview Strip */}
+            <TouchableOpacity
+              style={styles.weeklyStrip}
+              onPress={() => onNavigateTab?.('earnings')}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.weeklyLabel}>This Week Payout</Text>
+              <View style={styles.weeklyRight}>
+                <Text style={styles.weeklyAmount}>
+                  ₹{earningsStats.weeklyEarnings.toLocaleString('en-IN')}
+                </Text>
+                <ChevronRight size={15} color="#9CA3AF" />
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* 4. Upcoming Bookings Section */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleGroup}>
+              <View style={styles.yellowAccentBar} />
+              <Text style={styles.sectionTitle}>Upcoming Bookings ({upcomingTrips.length})</Text>
+            </View>
+            {upcomingTrips.length > 0 && (
+              <TouchableOpacity onPress={() => onNavigateTab?.('bookings')}>
+                <Text style={styles.linkAction}>All →</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {upcomingTrips.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Calendar size={26} color="#9CA3AF" />
+              <Text style={styles.emptyCardTitle}>No upcoming scheduled rides</Text>
+              <Text style={styles.emptyCardSub}>
+                Accepted scheduled pickups will appear here with direct map navigation.
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {upcomingTrips.slice(0, 3).map((trip) => (
+                <UpcomingBookingCard
+                  key={trip.id}
+                  trip={trip}
+                  onViewDetails={setSelectedDetailTrip}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+
+        {/* 5. Recent Trips Section */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleGroup}>
+              <View style={styles.yellowAccentBar} />
+              <Text style={styles.sectionTitle}>Recent Trips</Text>
+            </View>
+            {completedTrips.length > 0 && (
+              <TouchableOpacity onPress={() => onNavigateTab?.('bookings')}>
+                <Text style={styles.linkAction}>History →</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {completedTrips.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <CheckCircle2 size={26} color="#9CA3AF" />
+              <Text style={styles.emptyCardTitle}>No completed rides yet</Text>
+              <Text style={styles.emptyCardSub}>
+                Your completed trips and 85% partner earnings will be listed here.
+              </Text>
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {completedTrips.slice(0, 4).map((trip) => (
+                <RecentTripRow
+                  key={trip.id}
+                  trip={trip}
+                  onPress={setSelectedDetailTrip}
+                />
+              ))}
+            </View>
+          )}
         </View>
       </ScrollView>
 
-      {/* Incoming Job Modal */}
+      {/* Live Incoming Ride Request Alert Overlay */}
       <IncomingJobModal
         booking={pendingRequest}
+        isAccepting={isAccepting}
         onAccept={() => pendingRequest && acceptBooking(pendingRequest.id)}
         onDecline={() => pendingRequest && declineBooking(pendingRequest.id)}
       />
+
+      {/* Upcoming / Completed Trip Details Sheet */}
+      <BookingDetailModal
+        booking={selectedDetailTrip}
+        onClose={() => setSelectedDetailTrip(null)}
+      />
+
+      {/* Unread Driver Notifications Modal */}
+      <Modal
+        visible={isNotifOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsNotifOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.notifSheet}>
+            <View style={styles.notifHeader}>
+              <Text style={styles.notifTitle}>Partner Notifications</Text>
+              <TouchableOpacity onPress={() => setIsNotifOpen(false)} style={styles.closeIconBtn}>
+                <X size={20} color="#111827" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 24 }}>
+              {notifications.length === 0 ? (
+                <Text style={styles.emptyNotifText}>No notifications right now.</Text>
+              ) : (
+                notifications.map((n) => (
+                  <View key={n.id} style={styles.notifCard}>
+                    <CheckCircle2 size={16} color="#D97706" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.notifItemTitle}>{n.title}</Text>
+                      <Text style={styles.notifItemBody}>{n.message}</Text>
+                    </View>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -197,240 +565,470 @@ export const DriverDashboardScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFD',
+    backgroundColor: '#F7F7F5',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
     paddingBottom: 12,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.navy[100],
+    borderBottomColor: '#E5E7EB',
   },
-  dutyContainer: {
+  headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  dutyText: {
-    fontSize: 11,
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  unreadBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  unreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
     fontWeight: '900',
   },
-  dutyOnText: {
-    color: '#059669',
-  },
-  dutyOffText: {
-    color: COLORS.navy[400],
-  },
-  scroll: {
-    paddingBottom: 40,
-    paddingTop: 14,
-  },
-  dutyBanner: {
-    flexDirection: 'row',
+  avatarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FBBF24',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginBottom: 16,
-    padding: 14,
-    borderRadius: 20,
-    gap: 12,
+    justifyContent: 'center',
+    position: 'relative',
   },
-  dutyBannerOn: {
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
+  avatarImg: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
-  dutyBannerOff: {
-    backgroundColor: COLORS.navy[100],
-    borderWidth: 1,
-    borderColor: COLORS.navy[200],
+  avatarInitials: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#0A0A0A',
   },
-  dutyDot: {
+  avatarStatusDot: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
     width: 10,
     height: 10,
     borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
-  dutyBannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.navy[950],
-  },
-  dutyBannerSub: {
-    fontSize: 11,
-    color: COLORS.navy[600],
-    marginTop: 1,
-    lineHeight: 15,
-  },
-  testDispatchBtn: {
+  switchPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bee[300],
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingLeft: 9,
+    paddingRight: 2,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
     gap: 4,
   },
-  testDispatchText: {
+  switchPillOn: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  switchPillOff: {
+    backgroundColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
+  },
+  switchLabel: {
     fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.bee[900],
-  },
-  statsSection: {
-    paddingHorizontal: 16,
-    marginBottom: 16,
-  },
-  sectionHeading: {
-    fontSize: 11,
     fontWeight: '900',
-    color: COLORS.navy[400],
-    letterSpacing: 0.8,
-    marginBottom: 10,
+    letterSpacing: 0.4,
   },
-  statsGrid: {
+  switchLabelOn: {
+    color: '#047857',
+  },
+  switchLabelOff: {
+    color: '#6B7280',
+  },
+  scroll: {
+    paddingTop: 14,
+    paddingBottom: 32,
+  },
+  errorBanner: {
+    marginHorizontal: 16,
+    marginBottom: 12,
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 8,
-  },
-  statCard: {
-    width: '48.5%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFBEB',
     borderWidth: 1,
-    borderColor: COLORS.navy[200],
-    borderRadius: 16,
+    borderColor: '#FDE68A',
+    borderRadius: 14,
     padding: 12,
   },
-  statLabel: {
-    fontSize: 10.5,
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
     fontWeight: '600',
-    color: COLORS.navy[500],
+    color: '#78350F',
   },
-  statVal: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: COLORS.navy[950],
-    marginTop: 2,
+  retryLink: {
+    backgroundColor: '#FBBF24',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  statValEarnings: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: COLORS.bee[700],
-    marginTop: 2,
-  },
-  statSub: {
-    fontSize: 10,
-    color: COLORS.navy[400],
-    marginTop: 2,
-  },
-  ratingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-  },
-  ratingText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: COLORS.navy[950],
+  retryLinkText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0A0A0A',
   },
   section: {
     paddingHorizontal: 16,
+    marginBottom: 18,
+  },
+  availabilityCard: {
+    marginHorizontal: 16,
+    marginBottom: 18,
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  availabilityOn: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#A7F3D0',
+  },
+  availabilityOff: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E5E7EB',
+  },
+  availTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  pulseWrapper: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pulseRing: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#10B981',
+  },
+  statusCoreDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+  },
+  availTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#065F46',
+  },
+  availSub: {
+    fontSize: 12,
+    color: '#047857',
+    marginTop: 2,
+  },
+  telemetryChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  chipBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#F3F4F6',
+  },
+  chipNeutral: {
+    backgroundColor: '#F3F4F6',
+  },
+  chipWarn: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  chipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#374151',
+    maxWidth: 130,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  sectionTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  yellowAccentBar: {
+    width: 4,
+    height: 16,
+    borderRadius: 2,
+    backgroundColor: '#FBBF24',
+  },
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: '900',
+    color: '#0A0A0A',
+  },
+  countPill: {
+    backgroundColor: '#0A0A0A',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  countPillText: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: '#FBBF24',
+  },
+  linkAction: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  loadingCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  loadingText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#4B5563',
+  },
+  emptyNoticeCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 18,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyNoticeTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  emptyNoticeSub: {
+    fontSize: 12,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  earningsCard: {
+    backgroundColor: '#0A0A0A',
+    borderRadius: 22,
+    padding: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  earningsTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 16,
+  },
+  earningsLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#9CA3AF',
+    letterSpacing: 0.7,
+  },
+  earningsHero: {
+    fontSize: 30,
+    fontWeight: '900',
+    color: '#FBBF24',
+    marginTop: 2,
+  },
+  historyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FBBF24',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  historyBtnText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    color: '#0A0A0A',
+  },
+  kpiGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#161B26',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    marginBottom: 12,
+  },
+  kpiItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  kpiDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: '#2A3140',
+  },
+  kpiVal: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  kpiKey: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
+  ratingInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  weeklyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#232936',
+  },
+  weeklyLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#D1D5DB',
+  },
+  weeklyRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  weeklyAmount: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#FFFFFF',
   },
   emptyCard: {
     backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.navy[200],
-    borderRadius: 16,
-    padding: 24,
+    borderColor: '#E5E7EB',
+    padding: 22,
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
-  emptyCardText: {
+  emptyCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#1F2937',
+  },
+  emptyCardSub: {
     fontSize: 12,
-    color: COLORS.navy[400],
-    fontWeight: '600',
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 17,
   },
-  tripCard: {
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(10,10,10,0.6)',
+    justifyContent: 'flex-end',
+  },
+  notifSheet: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: COLORS.navy[200],
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 8,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '72%',
+    padding: 18,
   },
-  tripHeader: {
+  notifHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  tripId: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: COLORS.navy[950],
-  },
-  tripFare: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: COLORS.bee[700],
-  },
-  tripDetails: {
-    gap: 3,
-  },
-  tripMeta: {
-    fontSize: 11,
-    color: COLORS.navy[600],
-    fontWeight: '600',
-  },
-  tripPickup: {
-    fontSize: 11,
-    color: COLORS.navy[800],
-  },
-  tripVehicle: {
-    fontSize: 11,
-    color: COLORS.navy[500],
-  },
-  completedCard: {
-    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: COLORS.navy[200],
-    borderRadius: 14,
+    marginBottom: 12,
+  },
+  notifTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0A0A0A',
+  },
+  closeIconBtn: {
+    padding: 6,
+    borderRadius: 999,
+    backgroundColor: '#F3F4F6',
+  },
+  emptyNotifText: {
+    textAlign: 'center',
+    color: '#6B7280',
+    paddingVertical: 30,
+  },
+  notifCard: {
+    flexDirection: 'row',
+    gap: 10,
     padding: 12,
-    marginBottom: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
   },
-  completedTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  completedId: {
+  notifItemTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: COLORS.navy[950],
+    color: '#0A0A0A',
   },
-  completedBadge: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 4,
-  },
-  completedBadgeText: {
-    fontSize: 8,
-    fontWeight: '900',
-    color: '#047857',
-  },
-  completedMeta: {
-    fontSize: 11,
-    color: COLORS.navy[500],
+  notifItemBody: {
+    fontSize: 12,
+    color: '#4B5563',
     marginTop: 2,
-  },
-  completedFare: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#047857',
   },
 });

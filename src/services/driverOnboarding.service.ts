@@ -326,13 +326,12 @@ export async function approveDriverApplication(
 
   const docs = (app.documents || []) as DBDriverDocument[];
   const aadhaar = docs.find((d) => d.document_type === 'AADHAAR');
-  const pan = docs.find((d) => d.document_type === 'PAN');
   const dl = docs.find((d) => d.document_type === 'DRIVING_LICENSE');
 
-  if (!aadhaar || !pan || !dl) {
+  if (!aadhaar || !dl) {
     return {
       success: false,
-      error: 'Cannot approve application: All 3 mandatory documents (Aadhaar, PAN, and Driving Licence) must be uploaded.',
+      error: 'Cannot approve application: Both mandatory documents (Aadhaar Card and Driving Licence) must be uploaded.',
     };
   }
 

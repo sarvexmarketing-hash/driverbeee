@@ -22,24 +22,52 @@ import {
   ChevronRight,
   Headphones,
   ExternalLink,
+  Gift,
+  Bell,
 } from 'lucide-react-native';
 import { COLORS, SHADOWS } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../services/apiClient';
 import { FamilyManagerModal } from '../components/FamilyManagerModal';
 import { WalletModal } from '../components/WalletModal';
 import { AuthModal } from '../components/AuthModal';
+import { ReferralModal } from '../components/ReferralModal';
+import { NotificationsModal } from '../components/NotificationsModal';
 
 export const ProfileScreen: React.FC = () => {
   const { user, profile, signOut } = useAuth();
   const [isFamilyOpen, setIsFamilyOpen] = useState(false);
   const [isWalletOpen, setIsWalletOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isReferralOpen, setIsReferralOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   const handleSignOut = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out of DriverBee?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign Out', style: 'destructive', onPress: signOut },
     ]);
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete My Account',
+      'This will permanently delete your profile and anonymize your personal data from DriverBee. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            const targetId = profile?.id || user?.id;
+            if (targetId) {
+              await apiRequest(`/api/profiles?id=${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+            }
+            await signOut();
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -122,6 +150,36 @@ export const ProfileScreen: React.FC = () => {
 
           <TouchableOpacity
             style={styles.menuRow}
+            onPress={() => setIsReferralOpen(true)}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.menuIconBox, { backgroundColor: '#FFFBEB' }]}>
+              <Gift size={18} color="#D97706" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.menuTitle}>Refer & Earn Rewards</Text>
+              <Text style={styles.menuDesc}>Code: {profile?.referral_code || 'BEE2026'} • Earn ₹100/invite</Text>
+            </View>
+            <ChevronRight size={18} color={COLORS.navy[400]} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => setIsNotificationsOpen(true)}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.menuIconBox, { backgroundColor: '#F5F3FF' }]}>
+              <Bell size={18} color="#7C3AED" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.menuTitle}>Notifications & Ride Alerts</Text>
+              <Text style={styles.menuDesc}>View booking confirmations and trip alerts</Text>
+            </View>
+            <ChevronRight size={18} color={COLORS.navy[400]} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
             onPress={() => Linking.openURL('https://wa.me/919848022334?text=Hi%20DriverBee%20Help')}
             activeOpacity={0.8}
           >
@@ -168,16 +226,26 @@ export const ProfileScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
 
-        {/* Sign Out */}
+        {/* Sign Out & Account Deletion */}
         {user && (
-          <TouchableOpacity
-            style={styles.signOutBtn}
-            onPress={handleSignOut}
-            activeOpacity={0.8}
-          >
-            <LogOut size={16} color={COLORS.status.error} />
-            <Text style={styles.signOutText}>Sign Out of DriverBee</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity
+              style={styles.signOutBtn}
+              onPress={handleSignOut}
+              activeOpacity={0.8}
+            >
+              <LogOut size={16} color={COLORS.status.error} />
+              <Text style={styles.signOutText}>Sign Out of DriverBee</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.deleteAccountBtn}
+              onPress={handleDeleteAccount}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.deleteAccountText}>Delete My Account</Text>
+            </TouchableOpacity>
+          </>
         )}
 
         <Text style={styles.versionText}>DriverBee Mobile Customer App v1.0.0 (Build 2026)</Text>
@@ -186,6 +254,13 @@ export const ProfileScreen: React.FC = () => {
       <FamilyManagerModal isOpen={isFamilyOpen} onClose={() => setIsFamilyOpen(false)} />
       <WalletModal isOpen={isWalletOpen} onClose={() => setIsWalletOpen(false)} />
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+      <ReferralModal isOpen={isReferralOpen} onClose={() => setIsReferralOpen(false)} />
+      <NotificationsModal
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        userId={profile?.id}
+        role="customer"
+      />
     </View>
   );
 };
@@ -341,6 +416,18 @@ const styles = StyleSheet.create({
     color: COLORS.status.error,
     fontSize: 13,
     fontWeight: '800',
+  },
+  deleteAccountBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  deleteAccountText: {
+    color: COLORS.navy[500],
+    fontSize: 12,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   versionText: {
     fontSize: 11,

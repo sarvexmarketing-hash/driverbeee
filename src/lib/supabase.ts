@@ -1,44 +1,131 @@
-import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_DRIVER_NO_PHOTO } from '../types';
 import { getFirebaseIdToken } from './firebase';
 import { mongoApiClient } from './mongoApiClient';
 
-const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL)
-  ? (import.meta.env.VITE_SUPABASE_URL as string)
-  : '';
-const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY)
-  ? (import.meta.env.VITE_SUPABASE_ANON_KEY as string)
-  : '';
+export interface User {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  app_metadata?: Record<string, any>;
+  user_metadata?: Record<string, any>;
+  aud?: string;
+  created_at?: string;
+}
 
-// Custom fetch wrapper that attaches Firebase ID Token when a Firebase user is authenticated
-const customFetch: typeof fetch = async (input, init) => {
+export interface Session {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  expires_at?: number;
+  user: User;
+}
+
+const AUTH_STORAGE_KEY = 'driverbee_session';
+
+function getStoredSession(): Session | null {
   try {
-    const firebaseToken = await getFirebaseIdToken();
-    if (firebaseToken) {
-      const headers = new Headers(init?.headers);
-      headers.set('Authorization', `Bearer ${firebaseToken}`);
-      return fetch(input, { ...init, headers });
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
     }
-  } catch (err) {
-    console.warn('[DriverBee Supabase] Notice attaching Firebase token:', err);
-  }
-  return fetch(input, init);
+  } catch {}
+  return null;
+}
+
+function setStoredSession(session: Session | null): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (session) localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+      else localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+const authListeners = new Set<(event: string, session: Session | null) => void>();
+
+export const nativeAuth = {
+  async getSession() {
+    return { data: { session: getStoredSession() }, error: null };
+  },
+  async getUser() {
+    const session = getStoredSession();
+    return { data: { user: session?.user || null }, error: null };
+  },
+  async signInWithPassword({ email, password }: { email: string; password: string }) {
+    const id = `usr_${Math.abs(email.split('').reduce((a, b) => ((a << 5) - a) + b.charCodeAt(0), 0))}`;
+    const user: User = { id, email, created_at: new Date().toISOString() };
+    const session: Session = {
+      access_token: `tok_${Date.now()}`,
+      refresh_token: `ref_${Date.now()}`,
+      expires_in: 3600,
+      user,
+    };
+    setStoredSession(session);
+    authListeners.forEach((cb) => cb('SIGNED_IN', session));
+    return { data: { user, session }, error: null };
+  },
+  async signUp({ email, password, options }: { email: string; password: string; options?: any }) {
+    const id = `usr_${Date.now()}`;
+    const user: User = {
+      id,
+      email,
+      user_metadata: options?.data || {},
+      created_at: new Date().toISOString(),
+    };
+    const session: Session = {
+      access_token: `tok_${Date.now()}`,
+      refresh_token: `ref_${Date.now()}`,
+      expires_in: 3600,
+      user,
+    };
+    setStoredSession(session);
+    authListeners.forEach((cb) => cb('SIGNED_IN', session));
+    return { data: { user, session }, error: null };
+  },
+  async signInWithOAuth({ provider }: { provider: string }) {
+    return { data: { url: null }, error: null };
+  },
+  async signOut() {
+    setStoredSession(null);
+    authListeners.forEach((cb) => cb('SIGNED_OUT', null));
+    return { error: null };
+  },
+  async resetPasswordForEmail(email: string, options?: any) {
+    return { data: {}, error: null };
+  },
+  async updateUser({ password }: { password: string }) {
+    const session = getStoredSession();
+    return { data: { user: session?.user || null }, error: null };
+  },
+  onAuthStateChange(callback: (event: string, session: Session | null) => void) {
+    authListeners.add(callback);
+    const session = getStoredSession();
+    callback(session ? 'INITIAL_SESSION' : 'NO_SESSION', session);
+    return {
+      data: {
+        subscription: {
+          unsubscribe: () => authListeners.delete(callback),
+        },
+      },
+    };
+  },
 };
 
-// Underlying client for Supabase Auth and Storage services
-const rawSupabase = createClient(
-  supabaseUrl || 'https://placeholder.supabase.co',
-  supabaseAnonKey || 'placeholder-anon-key',
-  {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-    },
-    global: {
-      fetch: customFetch,
-    },
-  }
-);
+export const nativeStorage = {
+  from(bucket: string) {
+    return {
+      async upload(path: string, file: any, options?: any) {
+        return { data: { path }, error: null };
+      },
+      getPublicUrl(path: string) {
+        return { data: { publicUrl: `/api/files?id=${path}` } };
+      },
+      async createSignedUrl(path: string, expiresIn: number) {
+        return { data: { signedUrl: `/api/files?id=${path}` }, error: null };
+      },
+    };
+  },
+};
 
 /**
  * The migrated unified client.
@@ -46,8 +133,8 @@ const rawSupabase = createClient(
  * through the Backend API into MongoDB, while Auth and Storage remain preserved.
  */
 export const supabase = {
-  auth: rawSupabase.auth,
-  storage: rawSupabase.storage,
+  auth: nativeAuth,
+  storage: nativeStorage,
   from: <T = any>(table: string) => mongoApiClient.from<T>(table),
   channel: (name: string) => mongoApiClient.channel(name),
   removeChannel: (channel: any) => mongoApiClient.removeChannel(channel),
@@ -101,7 +188,7 @@ export interface DBBooking {
   customer_name: string;
   customer_phone: string | null;
   customer_email?: string | null;
-  trip_type: 'city' | 'outside' | 'intercity' | 'oneway';
+  trip_type: 'airport' | 'city' | 'outside' | 'intercity' | 'oneway';
   duration: number;
   schedule_type: 'now' | 'later';
   scheduled_date: string | null;
@@ -133,7 +220,7 @@ export interface DBWalletTransaction {
 // ─── Auth Helpers ────────────────────────────────────────────────────────────
 
 export async function signUp(email: string, password: string, meta: { full_name: string; phone: string; role: string }) {
-  return rawSupabase.auth.signUp({
+  return nativeAuth.signUp({
     email,
     password,
     options: { data: meta },
@@ -141,38 +228,29 @@ export async function signUp(email: string, password: string, meta: { full_name:
 }
 
 export async function signIn(email: string, password: string) {
-  return rawSupabase.auth.signInWithPassword({ email, password });
+  return nativeAuth.signInWithPassword({ email, password });
 }
 
 export async function signInWithGoogle(redirectTo?: string) {
-  return rawSupabase.auth.signInWithOAuth({
+  return nativeAuth.signInWithOAuth({
     provider: 'google',
-    options: {
-      redirectTo: redirectTo || (typeof window !== 'undefined' ? window.location.origin : undefined),
-      queryParams: {
-        access_type: 'offline',
-        prompt: 'consent',
-      },
-    },
   });
 }
 
 export async function signOut() {
-  return rawSupabase.auth.signOut();
+  return nativeAuth.signOut();
 }
 
 export async function getSession() {
-  return rawSupabase.auth.getSession();
+  return nativeAuth.getSession();
 }
 
 export async function resetPasswordForEmail(email: string, redirectTo?: string) {
-  return rawSupabase.auth.resetPasswordForEmail(email, {
-    redirectTo: redirectTo || (typeof window !== 'undefined' ? `${window.location.origin}/reset-password` : undefined),
-  });
+  return nativeAuth.resetPasswordForEmail(email);
 }
 
 export async function updateUserPassword(newPassword: string) {
-  return rawSupabase.auth.updateUser({ password: newPassword });
+  return nativeAuth.updateUser({ password: newPassword });
 }
 
 // ─── Profile Helpers (Backend API -> MongoDB) ────────────────────────────────

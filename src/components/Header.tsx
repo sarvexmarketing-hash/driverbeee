@@ -79,17 +79,17 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems = [
     { id: 'home', label: 'Home', action: () => { setActiveTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); } },
     { id: 'book', label: 'Book a Driver', action: () => { setActiveTab('book'); const el = document.getElementById('booking-card-section'); el?.scrollIntoView({ behavior: 'smooth' }); } },
+    { id: 'blog', label: 'Blog', action: () => { setActiveTab('blog'); const el = document.getElementById('founder-section'); el?.scrollIntoView({ behavior: 'smooth' }); } },
     { id: 'bookings', label: 'My Bookings', action: () => onOpenBookings() },
-    { id: 'founder', label: 'Founder', action: () => { setActiveTab('founder'); const el = document.getElementById('founder-section'); el?.scrollIntoView({ behavior: 'smooth' }); } },
   ];
 
   return (
     <header className={`hidden lg:block sticky top-0 z-40 w-full transition-all duration-200 ${
       isScrolled 
-        ? 'bg-white/95 backdrop-blur-md shadow-sm border-b border-navy-200/80' 
-        : 'bg-white border-b border-navy-100'
+        ? 'bg-white/95 backdrop-blur-md shadow-sm border-b border-gray-100' 
+        : 'bg-white border-b border-gray-100'
     }`}>
-      <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 h-[68px] md:h-[76px] flex items-center justify-between">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-[68px] flex items-center justify-between">
         
         {/* LEFT: DriverBee Logo */}
         <div className="flex items-center gap-3">
@@ -262,7 +262,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full hover:bg-navy-100 cursor-pointer transition-colors border border-navy-200/60"
                 title="Account Menu"
               >
-                <div className="w-8 h-8 rounded-full overflow-hidden ring-1.5 ring-bee-600/40 bg-bee-600 text-white flex items-center justify-center font-bold text-xs">
+                <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-amber-400/50 bg-[#F59E0B] text-white flex items-center justify-center font-bold text-xs">
                   {profile?.full_name ? profile.full_name.charAt(0).toUpperCase() : (user.email ? user.email.charAt(0).toUpperCase() : 'U')}
                 </div>
                 <div className="hidden sm:block text-left">
@@ -368,7 +368,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               <button
                 onClick={() => onOpenAuth?.('signup')}
-                className="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full bg-bee-600 hover:bg-bee-700 active:scale-95 text-white text-xs font-bold transition-all shadow-xs"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FFC107] hover:bg-[#FFB300] active:scale-95 text-[#0A0A0A] text-xs font-bold transition-all shadow-xs"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>Sign Up</span>
@@ -457,13 +457,6 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <CalendarDays className="w-4 h-4 text-bee-600" />
               <span>My Bookings</span>
-            </button>
-            <button
-              onClick={() => { const el = document.getElementById('founder-section'); el?.scrollIntoView({ behavior: 'smooth' }); setIsMobileMenuOpen(false); }}
-              className="col-span-2 flex items-center justify-center gap-2 p-2.5 rounded-xl bg-gradient-to-r from-bee-50 to-amber-50 text-left text-xs font-semibold text-navy-950 border border-bee-200/80 hover:bg-bee-100"
-            >
-              <Sparkles className="w-4 h-4 text-bee-600" />
-              <span>Meet Founder: Mr. Viswa Teja</span>
             </button>
           </div>
 

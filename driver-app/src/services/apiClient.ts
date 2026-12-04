@@ -1,26 +1,85 @@
-/**
- * DriverBee Mobile API Client Adapter (Driver App)
- * Connects Driver App to DriverBee Backend API -> MongoDB
- */
-
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const getBaseUrl = (): string => {
-  if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
-  if (typeof __DEV__ !== 'undefined' && !__DEV__) return 'https://api.driverbee.com';
-  if (Platform.OS === 'android') return 'http://10.0.2.2:3000';
-  if (typeof window !== 'undefined' && window.location) return window.location.origin;
-  return 'http://localhost:3000';
+const TOKEN_KEY = 'driverbee_partner_tokens';
+const PRODUCTION_FALLBACK_URL = 'https://api.driverbee.in';
+
+export const getBaseUrl = (): string => {
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
+  const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
+
+  if (configured) {
+    const isLocalUrl = configured.includes('localhost') || configured.includes('10.0.2.2') || configured.includes('127.0.0.1');
+    if (isDev || !isLocalUrl) {
+      return configured.replace(/\/+$/, '');
+    }
+  }
+
+  if (isDev) {
+    return Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+  }
+
+  return PRODUCTION_FALLBACK_URL;
 };
 
-const API_BASE_URL = getBaseUrl();
+export const API_BASE_URL = getBaseUrl();
+
+export async function apiRequest<T = any>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+
+  let authHeader: Record<string, string> = {};
+  try {
+    const rawTokens = await AsyncStorage.getItem(TOKEN_KEY);
+    if (rawTokens) {
+      const parsed = JSON.parse(rawTokens);
+      if (parsed?.accessToken) {
+        authHeader = { Authorization: `Bearer ${parsed.accessToken}` };
+      }
+    }
+  } catch {
+    // Proceed without stored token if storage unavailable
+  }
+
+  try {
+    const res = await fetch(url, {
+      ...options,
+      signal: options.signal ?? controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader,
+        ...(options.headers || {}),
+      },
+    });
+    const data = (await res.json().catch(() => ({}))) as T;
+    return { ok: res.ok, status: res.status, data };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: 0,
+      data: {
+        success: false,
+        error: isTimeout
+          ? 'Request timed out. Please check your internet connection.'
+          : 'Network unavailable. Please verify your internet connection and try again.',
+      } as unknown as T,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 export class DriverMobileQueryBuilder {
   private tableName: string;
   private operation: 'select' | 'insert' | 'update' | 'delete' = 'select';
-  private insertPayload: any = null;
-  private updatePayload: any = null;
   private filters: { col: string; op: string; val: any }[] = [];
+  private updatePayload: any = null;
+  private insertPayload: any = null;
   private isSingle = false;
   private isMaybeSingle = false;
 
@@ -82,55 +141,45 @@ export class DriverMobileQueryBuilder {
 
   private async execute(): Promise<{ data: any; error: any }> {
     try {
-      // 1. Bookings
       if (this.tableName === 'bookings') {
         if (this.operation === 'select') {
-          const res = await fetch(`${API_BASE_URL}/api/bookings`);
-          const json = await res.json();
-          return { data: json.bookings || [], error: null };
+          const { data: json } = await apiRequest('/api/bookings');
+          const rows = json?.bookings || [];
+          return { data: (this.isSingle || this.isMaybeSingle) ? (rows[0] || null) : rows, error: null };
         }
 
         if (this.operation === 'update') {
           const id = this.getFilter('id');
-          const res = await fetch(`${API_BASE_URL}/api/bookings`, {
+          const { data: json } = await apiRequest('/api/bookings', {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id, ...this.updatePayload }),
           });
-          const json = await res.json();
-          return { data: json.booking, error: json.success ? null : json.error };
+          return { data: json?.booking, error: json?.success ? null : json?.error };
         }
       }
 
-      // 2. Driver Profiles
       if (this.tableName === 'driver_profiles' || this.tableName === 'drivers') {
         const id = this.getFilter('id');
         if (this.operation === 'select') {
-          const res = await fetch(`${API_BASE_URL}/api/drivers?id=${id || ''}`);
-          const json = await res.json();
-          return { data: json.driver || null, error: null };
+          const { data: json } = await apiRequest(`/api/drivers?id=${encodeURIComponent(id || '')}`);
+          return { data: json?.driver || null, error: null };
         }
         if (this.operation === 'update') {
-          const res = await fetch(`${API_BASE_URL}/api/drivers`, {
+          const { data: json } = await apiRequest('/api/drivers', {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id, ...this.updatePayload }),
           });
-          const json = await res.json();
-          return { data: json.driver, error: json.success ? null : json.error };
+          return { data: json?.driver, error: json?.success ? null : json?.error };
         }
       }
 
-      // 3. Driver Applications
       if (this.tableName === 'driver_applications') {
         if (this.operation === 'insert') {
-          const res = await fetch(`${API_BASE_URL}/api/driver-applications`, {
+          const { data: json } = await apiRequest('/api/driver-applications', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(this.insertPayload),
           });
-          const json = await res.json();
-          return { data: json.application, error: json.success ? null : json.error };
+          return { data: json?.application, error: json?.success ? null : json?.error };
         }
       }
 
@@ -151,16 +200,14 @@ export class DriverMobileRealtimeChannel {
   }
 
   on(_type: string, _filter: any, callback: (payload: any) => void): this {
-    // Driver dispatch real-time sync polling
     this.pollInterval = setInterval(async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/bookings?status=pending`);
-        const json = await res.json();
-        if (json.bookings && json.bookings.length > 0) {
+        const { ok, data: json } = await apiRequest('/api/bookings?status=pending');
+        if (ok && json?.bookings && json.bookings.length > 0) {
           callback({ eventType: 'INSERT', new: json.bookings[0], old: {} });
         }
       } catch {}
-    }, 3500);
+    }, 4000);
     return this;
   }
 

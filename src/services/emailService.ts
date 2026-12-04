@@ -5,7 +5,7 @@ export interface BookingEmailPayload {
   customerName: string;
   customerEmail: string;
   customerPhone: string;
-  tripType: 'city' | 'outside' | 'intercity' | 'oneway';
+  tripType: 'airport' | 'city' | 'outside' | 'intercity' | 'oneway';
   duration: number;
   scheduleType: 'now' | 'later';
   date: string;

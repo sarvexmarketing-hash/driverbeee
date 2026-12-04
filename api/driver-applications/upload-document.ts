@@ -3,7 +3,6 @@ import {
   generateSecureStoragePath,
   maskDocumentNumber,
 } from '../../src/services/imageOptimizer.service.ts';
-import { getServerSupabase } from '../../src/services/serverSupabase.ts';
 
 export default async function handler(req: any, res: any) {
   const method = req.method || 'POST';
@@ -68,26 +67,42 @@ export default async function handler(req: any, res: any) {
       console.warn('[DriverBee Storage] Local disk storage notice:', diskErr);
     }
 
-    // Optional upload to Supabase Storage bucket as secondary backup if configured
+    // 5. Save binary file directly into PostgreSQL stored_files
+    let storedFileId = '';
     try {
-      const supabase = getServerSupabase();
-      if (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) {
-        await supabase.storage
-          .from('driver-documents')
-          .upload(storagePath, optimized.verificationBuffer, {
-            contentType: 'image/jpeg',
-            upsert: true,
-          })
-          .catch(() => {});
-        await supabase.storage
-          .from('driver-documents')
-          .upload(thumbnailPath, optimized.thumbnailBuffer, {
-            contentType: 'image/jpeg',
-            upsert: true,
-          })
-          .catch(() => {});
-      }
-    } catch {}
+      const { saveFile } = await import('../../src/database/postgres/repositories/fileRepository.ts');
+      const fileRecord = await saveFile({
+        fileName: originalFilename || `${documentType.toLowerCase()}.jpg`,
+        mimeType: 'image/jpeg',
+        buffer: optimized.verificationBuffer,
+        uploadedBy: applicationId,
+        isPublic: false,
+        metadata: {
+          documentType,
+          storagePath,
+          width: optimized.width,
+          height: optimized.height,
+        },
+      });
+      storedFileId = fileRecord.id;
+
+      const { saveDriverDocument } = await import('../../src/database/postgres/repositories/driverVerificationRepository.ts');
+      const docTypeMap: Record<string, 'aadhaar' | 'pan' | 'driving_license'> = {
+        AADHAAR: 'aadhaar',
+        PAN: 'pan',
+        DRIVING_LICENSE: 'driving_license',
+      };
+      await saveDriverDocument({
+        driverId: applicationId,
+        documentType: docTypeMap[documentType] || 'driving_license',
+        documentNumber: documentNumber ? maskDocumentNumber(documentType, documentNumber) : null,
+        filePath: `/api/files?id=${storedFileId}`,
+        mimeType: 'image/jpeg',
+        fileSizeBytes: optimized.verificationSize,
+      });
+    } catch (pgErr: any) {
+      console.warn('[DriverBee Storage] PostgreSQL file save notice:', pgErr.message);
+    }
 
     // 5. Delete previous document record for this type if resubmission in MongoDB
     try {

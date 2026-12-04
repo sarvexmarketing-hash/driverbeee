@@ -219,7 +219,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       setHasAttemptedSubmit(false);
       setFormError(null);
       setTransmission(bookingState.transmission || 'automatic');
-      if (bookingState.tripType === 'outside') {
+      if (bookingState.pickupAddress) {
+        setAddress(bookingState.pickupAddress);
+      } else if (selectedCity) {
+        setAddress(selectedCity);
+      }
+      if (bookingState.dropAddress) {
+        setDeliveryAddress(bookingState.dropAddress);
+      } else if (bookingState.tripType === 'outside') {
         if (bookingState.outstationDestinationName) {
           const sName = bookingState.outstationState === 'andhra' ? 'Andhra Pradesh' : 'Telangana';
           setDeliveryAddress(`${bookingState.outstationDestinationName}, ${bookingState.outstationDistrict || ''}, ${sName}`);
@@ -230,6 +237,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     isOpen,
     selectedCity,
     bookingState.tripType,
+    bookingState.pickupAddress,
+    bookingState.dropAddress,
     bookingState.outstationState,
     bookingState.outstationDestinationName,
     bookingState.outstationDistrict,
@@ -443,7 +452,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
 
     if (!isWarangalLocation(cleanAddress)) {
-      setFormError('DriverBee currently serves Warangal and areas within 60 km — including Hanamkonda, Kazipet, Narsampet, Parkal, Bhupalpally, Jangaon, and nearby towns. Please enter a pickup address within the service area.');
+      setFormError('DriverBee currently serves all cities and districts across Telangana and Andhra Pradesh. Please enter a pickup address within Telangana or Andhra Pradesh.');
       return;
     }
 

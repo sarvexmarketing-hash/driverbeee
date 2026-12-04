@@ -1,8 +1,59 @@
-export type TripType = 'city' | 'outside' | 'intercity' | 'oneway';
+export type TripType = 'airport' | 'city' | 'outside' | 'intercity' | 'oneway';
 
 export type DurationOption = 1 | 2 | 4 | 6 | 8;
 
 export type ScheduleType = 'now' | 'later';
+
+export type VehicleCategoryCode = 'bike' | 'auto' | 'sedan' | 'suv' | string;
+
+export interface VehicleCategoryItem {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  icon_name?: string;
+  base_fare: number;
+  per_km_rate: number;
+  per_minute_rate: number;
+  per_hour_rate: number;
+  capacity: number;
+  eta_offset_min: number;
+  is_active: boolean;
+}
+
+export interface PromoBannerItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge_text: string;
+  cta_text: string;
+  action_type: 'promo' | 'outstation' | 'referral' | 'service' | string;
+  action_target?: string;
+  bg_color?: string;
+  accent_color?: string;
+  sort_order?: number;
+}
+
+export interface SavedPlaceItem {
+  id: string;
+  label: string;
+  custom_name?: string;
+  address: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+export interface InAppNotificationItem {
+  id: string;
+  user_id: string;
+  role: string;
+  booking_id?: string;
+  title: string;
+  message: string;
+  event_type: string;
+  is_read: boolean;
+  created_at: string;
+}
 
 export interface TripConfig {
   id: TripType;
@@ -25,10 +76,20 @@ export interface BookingState {
   date: string;
   time: string;
   carType: 'sedan' | 'suv' | 'hatchback' | 'luxury';
+  vehicleCategory: VehicleCategoryCode;
   transmission: 'manual' | 'automatic';
   passengerType: 'self' | 'family';
   familyMemberName?: string;
   notes?: string;
+  pickupAddress?: string;
+  pickupLat?: number;
+  pickupLng?: number;
+  dropAddress?: string;
+  dropLat?: number;
+  dropLng?: number;
+  estimatedDistanceKm?: number;
+  estimatedDurationMinutes?: number;
+  promoCode?: string;
   outstationMode?: 'district' | 'distance';
   outstationState?: 'telangana' | 'andhra';
   outstationDestinationId?: string;
@@ -54,6 +115,8 @@ export interface Driver {
   badge: string;
   verified: boolean;
   carSpecialty: string;
+  vehicleNumber?: string;
+  vehicleModel?: string;
   favorite?: boolean;
 }
 
@@ -66,7 +129,34 @@ export interface FamilyMember {
   avatar: string;
 }
 
-export type BookingStatus = 'pending' | 'assigned' | 'accepted' | 'upcoming' | 'completed' | 'ongoing' | 'cancelled';
+export type BookingStatus =
+  | 'pending'
+  | 'REQUESTED'
+  | 'SEARCHING_DRIVER'
+  | 'assigned'
+  | 'DRIVER_ASSIGNED'
+  | 'accepted'
+  | 'DRIVER_ACCEPTED'
+  | 'DRIVER_ARRIVING'
+  | 'DRIVER_ARRIVED'
+  | 'DRIVER_AT_PICKUP'
+  | 'OTP_VERIFIED'
+  | 'RIDE_STARTED'
+  | 'RIDE_IN_PROGRESS'
+  | 'DRIVER_AT_DESTINATION'
+  | 'active'
+  | 'upcoming'
+  | 'completed'
+  | 'RIDE_COMPLETED'
+  | 'PAYMENT_COMPLETED'
+  | 'RATED'
+  | 'ongoing'
+  | 'cancelled'
+  | 'CANCELLED_BY_CUSTOMER'
+  | 'CANCELLED_BY_DRIVER'
+  | 'NO_DRIVER_FOUND'
+  | 'NO_DRIVER_AVAILABLE'
+  | 'EXPIRED';
 
 export interface BookingRecord {
   id: string;
@@ -79,13 +169,31 @@ export interface BookingRecord {
   status: BookingStatus;
   forWhom: string;
   carName: string;
+  vehicleCategory?: string;
   area?: string;
   notes?: string;
   pickupAddress?: string;
   dropAddress?: string;
+  pickupLat?: number;
+  pickupLng?: number;
+  dropLat?: number;
+  dropLng?: number;
+  driverLat?: number;
+  driverLng?: number;
+  driverEtaMinutes?: number;
+  estimatedDistanceKm?: number;
+  estimatedDurationMinutes?: number;
+  rideOtp?: string;
+  otpVerified?: boolean;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  startedAt?: string;
+  completedAt?: string;
   assignedDriverId?: string;
   assignedDriverName?: string;
   assignedDriverPhone?: string;
+  dispatch_round?: number;
+  search_radius_km?: number;
 }
 
 export function formatDisplayDate(dateStr: string): string {
@@ -113,4 +221,5 @@ export function getTimeGreeting(date: Date = new Date()): string {
   }
 }
 
-export const DEFAULT_DRIVER_NO_PHOTO = 'https://images.unsplash.com/photo-1633332755192-727a05c4013d?w=200&auto=format&fit=crop&q=80';
+export const DEFAULT_DRIVER_NO_PHOTO =
+  'https://images.unsplash.com/photo-1633332755192-727a05c4013d?w=200&auto=format&fit=crop&q=80';

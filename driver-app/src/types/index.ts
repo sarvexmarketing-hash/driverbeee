@@ -2,18 +2,37 @@ export type TripType = 'city' | 'outside' | 'intercity' | 'oneway';
 
 export type BookingStatus =
   | 'pending'
+  | 'REQUESTED'
+  | 'SEARCHING_DRIVER'
   | 'assigned'
+  | 'DRIVER_ASSIGNED'
   | 'accepted'
+  | 'DRIVER_ACCEPTED'
+  | 'DRIVER_ARRIVING'
+  | 'DRIVER_ARRIVED'
+  | 'DRIVER_AT_PICKUP'
+  | 'OTP_VERIFIED'
+  | 'RIDE_STARTED'
+  | 'RIDE_IN_PROGRESS'
+  | 'DRIVER_AT_DESTINATION'
   | 'active'
   | 'completed'
-  | 'cancelled';
+  | 'RIDE_COMPLETED'
+  | 'PAYMENT_COMPLETED'
+  | 'cancelled'
+  | 'CANCELLED_BY_CUSTOMER'
+  | 'CANCELLED_BY_DRIVER';
 
 export interface DriverBooking {
   id: string;
+  customerId?: string;
   customerName: string;
   customerPhone: string;
   tripType: TripType;
+  vehicleCategory?: string;
   duration: number;
+  estimatedDistanceKm?: number;
+  estimatedDurationMinutes?: number;
   date: string;
   time: string;
   scheduleType: 'now' | 'later';
@@ -22,11 +41,25 @@ export interface DriverBooking {
   area: string;
   pickupAddress: string;
   destinationAddress?: string;
+  pickupLat?: number;
+  pickupLng?: number;
+  dropLat?: number;
+  dropLng?: number;
+  driverLat?: number;
+  driverLng?: number;
+  driverEtaMinutes?: number;
+  otpVerified?: boolean;
   estimatedFare: number;
   driverEarnings: number;
+  distanceToPickupKm?: number;
+  pickupEtaMinutes?: number;
   forWhom: string;
   status: BookingStatus;
+  requestId?: string;
+  expiresAt?: string;
+  dispatchRound?: number;
   notes?: string;
+  startedAt?: string;
   completedAt?: string;
 }
 
@@ -44,6 +77,7 @@ export interface DriverDocument {
   type: DocumentType;
   documentNumber: string;
   uri?: string;
+  base64?: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'RESUBMISSION_REQUIRED';
   rejectionNote?: string;
 }
@@ -79,6 +113,11 @@ export interface DriverProfile {
   badge: string;
   rating: number;
   tripsCount: number;
+  experienceYears?: number;
+  vehicleType?: string;
+  vehicleModel?: string;
+  vehicleNumber?: string;
+  verificationStatus?: string;
   isOnDuty: boolean;
   area: string;
   photoUrl: string;
@@ -86,6 +125,16 @@ export interface DriverProfile {
   totalEarnings: number;
   acceptanceRate: number;
   currentBookingId?: string | null;
+}
+
+export type PartnerTab = 'home' | 'bookings' | 'earnings' | 'profile';
+
+export interface DriverEarningsStats {
+  todayEarnings: number;
+  weeklyEarnings: number;
+  totalEarnings: number;
+  completedTodayCount: number;
+  completedTotalCount: number;
 }
 
 export function formatDisplayDate(dateStr: string): string {

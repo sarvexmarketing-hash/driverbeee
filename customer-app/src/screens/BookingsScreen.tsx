@@ -9,23 +9,28 @@ import {
   Linking,
   Alert,
 } from 'react-native';
-import { Calendar, MapPin, Car, Phone, FileText, Ban, RefreshCw } from 'lucide-react-native';
+import { Calendar, MapPin, Car, Phone, FileText, Ban, RefreshCw, KeyRound, MessageCircle } from 'lucide-react-native';
 import { COLORS, SHADOWS } from '../constants/theme';
 import { useBookings } from '../context/BookingContext';
+import { useAuth } from '../context/AuthContext';
 import { formatDisplayDate } from '../types';
 import { EmailReceiptModal } from '../components/EmailReceiptModal';
+import { RouteMapPreview } from '../components/RouteMapPreview';
+import { RideChatModal } from '../components/RideChatModal';
 
 export const BookingsScreen: React.FC = () => {
-  const { bookings, cancelBooking, refreshBookings, isLoading } = useBookings();
+  const { profile } = useAuth();
+  const { bookings, cancelBooking, refreshBookings } = useBookings();
   const [tab, setTab] = useState<'active' | 'past'>('active');
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
+  const [chatTarget, setChatTarget] = useState<{ bookingId: string; driverId: string; driverName: string } | null>(null);
 
-  const active = bookings.filter(
-    (b) => b.status === 'assigned' || b.status === 'accepted' || b.status === 'pending' || b.status === 'ongoing'
+  const active = bookings.filter((b) =>
+    ['pending', 'REQUESTED', 'SEARCHING_DRIVER', 'assigned', 'DRIVER_ASSIGNED', 'accepted', 'DRIVER_ACCEPTED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'DRIVER_AT_PICKUP', 'OTP_VERIFIED', 'RIDE_STARTED', 'RIDE_IN_PROGRESS', 'active', 'ongoing'].includes(b.status)
   );
-  const past = bookings.filter(
-    (b) => b.status === 'completed' || b.status === 'cancelled'
+  const past = bookings.filter((b) =>
+    ['completed', 'RIDE_COMPLETED', 'PAYMENT_COMPLETED', 'RATED', 'cancelled', 'CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_DRIVER', 'EXPIRED', 'NO_DRIVER_FOUND', 'NO_DRIVER_AVAILABLE'].includes(b.status)
   );
 
   const list = tab === 'active' ? active : past;
@@ -141,14 +146,58 @@ export const BookingsScreen: React.FC = () => {
                 </View>
               </View>
 
-              {/* Driver Details */}
+              {/* Driver Details, Live Tracking & OTP */}
+              {booking.rideOtp && tab === 'active' && !booking.otpVerified && (
+                <View style={styles.otpPillRow}>
+                  <KeyRound size={14} color="#B45309" />
+                  <Text style={styles.otpPillText}>Ride Start OTP: {booking.rideOtp}</Text>
+                  {booking.driverEtaMinutes && (
+                    <Text style={styles.etaChipText}>• ETA {booking.driverEtaMinutes} min</Text>
+                  )}
+                </View>
+              )}
+
+              {tab === 'active' && booking.driver && (
+                <View style={{ marginBottom: 10 }}>
+                  <RouteMapPreview
+                    pickupLabel={booking.pickupAddress || 'Pickup'}
+                    dropLabel={booking.dropAddress}
+                    pickupLat={booking.pickupLat}
+                    pickupLng={booking.pickupLng}
+                    dropLat={booking.dropLat}
+                    dropLng={booking.dropLng}
+                    driverLat={booking.driverLat}
+                    driverLng={booking.driverLng}
+                    etaMinutes={booking.driverEtaMinutes}
+                    distanceKm={booking.estimatedDistanceKm}
+                    height={130}
+                  />
+                </View>
+              )}
+
               {booking.driver && (
                 <View style={styles.driverBox}>
                   <Image source={{ uri: booking.driver.photo }} style={styles.driverAvatar} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.driverName}>{booking.driver.name}</Text>
-                    <Text style={styles.driverBadge}>{booking.driver.badge}</Text>
+                    <Text style={styles.driverBadge}>
+                      ★ {booking.driver.rating} • {booking.driver.vehicleNumber || 'TS-03-DB-4412'}
+                    </Text>
                   </View>
+                  {tab === 'active' && (
+                    <TouchableOpacity
+                      style={[styles.callBtn, { backgroundColor: COLORS.navy[900], marginRight: 6 }]}
+                      onPress={() =>
+                        setChatTarget({
+                          bookingId: booking.id,
+                          driverId: booking.driver!.id,
+                          driverName: booking.driver!.name,
+                        })
+                      }
+                    >
+                      <MessageCircle size={14} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  )}
                   {booking.status !== 'cancelled' && booking.driver.phone && (
                     <TouchableOpacity
                       style={styles.callBtn}
@@ -193,6 +242,17 @@ export const BookingsScreen: React.FC = () => {
         onClose={() => setIsReceiptOpen(false)}
         bookingId={selectedReceiptId}
       />
+
+      {chatTarget && (
+        <RideChatModal
+          isOpen={!!chatTarget}
+          onClose={() => setChatTarget(null)}
+          bookingId={chatTarget.bookingId}
+          currentUserId={profile?.id || 'cust-demo-1'}
+          peerUserId={chatTarget.driverId}
+          peerName={chatTarget.driverName}
+        />
+      )}
     </View>
   );
 };
@@ -421,4 +481,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.status.error,
   },
+  otpPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  otpPillText: { fontSize: 12, fontWeight: '900', color: '#92400E' },
+  etaChipText: { fontSize: 11, fontWeight: '700', color: '#047857' },
 });

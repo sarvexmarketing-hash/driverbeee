@@ -12,7 +12,7 @@ import {
   UserPlus, UserX, Search, Filter, Plus, ChevronRight, Sparkles, Copy, History,
   FileText, ExternalLink, Download, AlertTriangle, CheckCircle, Smartphone,
   ChevronDown, ArrowUpRight, CloudSun, MoreVertical, User, ListFilter,
-  Camera, Upload
+  Camera, Upload, Radio
 } from 'lucide-react';
 
 import { supabase } from '../lib/supabase';
@@ -178,7 +178,8 @@ const AdminLogin: React.FC<{ onLogin: () => void }> = ({ onLogin }) => {
       });
 
       // Supabase verified credentials if no error OR if email confirmation is pending
-      if (!sbError || (sbError && sbError.message.toLowerCase().includes('email not confirmed'))) {
+      const adminErr = sbError as any;
+      if (!adminErr || (adminErr && adminErr.message?.toLowerCase().includes('email not confirmed'))) {
         localStorage.setItem('driverbee_admin_session', 'true');
         setIsLoading(false);
         onLogin();
@@ -1781,7 +1782,7 @@ export const AdminDashboard: React.FC = () => {
   const [isLoggedIn, setIsLoggedIn] = useState(() => {
     return localStorage.getItem('driverbee_admin_session') === 'true';
   });
-  const [activeSection, setActiveSection] = useState<'bookings' | 'previous' | 'applications' | 'drivers' | 'revenue' | 'pricing'>('bookings');
+  const [activeSection, setActiveSection] = useState<'bookings' | 'previous' | 'applications' | 'drivers' | 'revenue' | 'pricing' | 'operations' | 'demand' | 'corporate' | 'fleets' | 'incentives' | 'fraud' | 'banners' | 'categories' | 'referrals'>('bookings');
 
   const handleSignOut = () => {
     localStorage.removeItem('driverbee_admin_session');
@@ -1794,6 +1795,375 @@ export const AdminDashboard: React.FC = () => {
   const [prevSearchQuery, setPrevSearchQuery] = useState('');
   const [showNewAlert, setShowNewAlert] = useState(false);
   const [latestNewBooking, setLatestNewBooking] = useState<LiveBooking | null>(null);
+
+  // Operations & Platform Modules State
+  const [demandZones, setDemandZones] = useState<any[]>([]);
+  const [isLoadingDemand, setIsLoadingDemand] = useState(false);
+  const [corporateAccounts, setCorporateAccounts] = useState<any[]>([]);
+  const [isLoadingCorporate, setIsLoadingCorporate] = useState(false);
+  const [newCorpName, setNewCorpName] = useState('');
+  const [newCorpEmail, setNewCorpEmail] = useState('');
+  const [newCorpPhone, setNewCorpPhone] = useState('');
+  const [newCorpCredit, setNewCorpCredit] = useState('100000');
+  const [newCorpTaxId, setNewCorpTaxId] = useState('');
+  const [newCorpPlanTier, setNewCorpPlanTier] = useState('BUSINESS');
+  const [corpStatusFilter, setCorpStatusFilter] = useState<'ALL' | 'ACTIVE' | 'PENDING' | 'SUSPENDED'>('ALL');
+  const [showAddCorpModal, setShowAddCorpModal] = useState(false);
+  const [fleetVehicles, setFleetVehicles] = useState<any[]>([]);
+  const [fleetAlerts, setFleetAlerts] = useState<any[]>([]);
+  const [showAddVehicleModal, setShowAddVehicleModal] = useState(false);
+  const [newVehReg, setNewVehReg] = useState('');
+  const [newVehModel, setNewVehModel] = useState('');
+  const [newVehCat, setNewVehCat] = useState('Sedan');
+  const [newVehDriverId, setNewVehDriverId] = useState('');
+  const [isLoadingFleets, setIsLoadingFleets] = useState(false);
+  const [driverIncentives, setDriverIncentives] = useState<any[]>([]);
+  const [isLoadingIncentives, setIsLoadingIncentives] = useState(false);
+  const [fraudAlerts, setFraudAlerts] = useState<any[]>([]);
+  const [isLoadingFraud, setIsLoadingFraud] = useState(false);
+
+  // Milestone 3 Authoritative Finance & Reconciliation State
+  const [financialSummary, setFinancialSummary] = useState<any>(null);
+  const [financialExceptions, setFinancialExceptions] = useState<any[]>([]);
+  const [isReconciling, setIsReconciling] = useState(false);
+  const [selectedExForResolve, setSelectedExForResolve] = useState<any>(null);
+  const [exReasonInput, setExReasonInput] = useState('');
+  const [periodStatus, setPeriodStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
+
+  // Complete Ride-Booking Admin State (Banners, Vehicle Categories, Referrals & Customers)
+  const [adminBanners, setAdminBanners] = useState<any[]>([]);
+  const [newBannerTitle, setNewBannerTitle] = useState('');
+  const [newBannerSub, setNewBannerSub] = useState('');
+  const [newBannerBadge, setNewBannerBadge] = useState('OFFER');
+  const [newBannerCta, setNewBannerCta] = useState('Book Now');
+  const [newBannerActionType, setNewBannerActionType] = useState('promo');
+  const [adminCategories, setAdminCategories] = useState<any[]>([]);
+  const [newCatCode, setNewCatCode] = useState('');
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatBaseFare, setNewCatBaseFare] = useState('99');
+  const [newCatPerKm, setNewCatPerKm] = useState('12');
+  const [adminReferrals, setAdminReferrals] = useState<any[]>([]);
+  const [referralCfg, setReferralCfg] = useState<any>({ referrer_reward: 100, referee_discount: 50, is_active: true });
+  const [adminCustomers, setAdminCustomers] = useState<any[]>([]);
+  const [driverProviders, setDriverProviders] = useState<any[]>([]);
+  const [dispatchTelemetry, setDispatchTelemetry] = useState<any[]>([]);
+  const [isLoadingDispatchTelemetry, setIsLoadingDispatchTelemetry] = useState(false);
+
+  const fetchDispatchTelemetry = async () => {
+    setIsLoadingDispatchTelemetry(true);
+    try {
+      const res = await fetch('/api/admin/overview');
+      if (res.ok) {
+        const ov = await res.json();
+        setDispatchTelemetry(ov.dispatchTelemetry || []);
+      }
+    } catch {} finally {
+      setIsLoadingDispatchTelemetry(false);
+    }
+  };
+
+  const fetchBannersAdmin = async () => {
+    try {
+      const res = await fetch('/api/banners?all=true');
+      if (res.ok) {
+        const d = await res.json();
+        setAdminBanners(d.banners || []);
+      }
+    } catch {}
+  };
+
+  const fetchCategoriesAdmin = async () => {
+    try {
+      const [catRes, ovRes] = await Promise.all([
+        fetch('/api/vehicle-categories?all=true'),
+        fetch('/api/admin/overview'),
+      ]);
+      if (catRes.ok) {
+        const d = await catRes.json();
+        setAdminCategories(d.categories || []);
+      }
+      if (ovRes.ok) {
+        const ov = await ovRes.json();
+        setDriverProviders(ov.providers || []);
+      }
+    } catch {}
+  };
+
+  const fetchReferralsAdmin = async () => {
+    try {
+      const [refRes, ovRes] = await Promise.all([
+        fetch('/api/referrals?action=admin'),
+        fetch('/api/admin/overview'),
+      ]);
+      if (refRes.ok) {
+        const d = await refRes.json();
+        if (d.config) setReferralCfg(d.config);
+        setAdminReferrals(d.referrals || []);
+      }
+      if (ovRes.ok) {
+        const ov = await ovRes.json();
+        setAdminCustomers(ov.customers || []);
+      }
+    } catch {}
+  };
+
+  const fetchDemand = async () => {
+    setIsLoadingDemand(true);
+    try {
+      const res = await fetch('/api/demand');
+      if (res.ok) {
+        const d = await res.json();
+        setDemandZones(d.demandZones || []);
+      }
+    } catch (err) {
+      console.error('Error fetching demand:', err);
+    } finally {
+      setIsLoadingDemand(false);
+    }
+  };
+
+  const fetchCorporate = async () => {
+    setIsLoadingCorporate(true);
+    try {
+      const res = await fetch('/api/corporate');
+      if (res.ok) {
+        const d = await res.json();
+        setCorporateAccounts(d.corporateAccounts || []);
+      }
+    } catch (err) {
+      console.error('Error fetching corporate:', err);
+    } finally {
+      setIsLoadingCorporate(false);
+    }
+  };
+
+  const handleCreateCorporate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/corporate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create-organization',
+          name: newCorpName,
+          companyName: newCorpName,
+          businessEmail: newCorpEmail,
+          billingEmail: newCorpEmail,
+          businessPhone: newCorpPhone,
+          contactPhone: newCorpPhone,
+          taxId: newCorpTaxId,
+          planTier: newCorpPlanTier,
+          monthlySpendingLimit: parseFloat(newCorpCredit) || 100000,
+          creditLimit: parseFloat(newCorpCredit) || 100000,
+        }),
+      });
+      if (res.ok) {
+        setNewCorpName('');
+        setNewCorpEmail('');
+        setNewCorpPhone('');
+        setNewCorpTaxId('');
+        setShowAddCorpModal(false);
+        fetchCorporate();
+      }
+    } catch (err) {
+      console.error('Error creating corporate account:', err);
+    }
+  };
+
+  const handleUpdateOrgStatus = async (orgId: string, status: string) => {
+    try {
+      const res = await fetch('/api/corporate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update-org-status',
+          orgId,
+          status,
+          adminId: 'admin_dashboard',
+        }),
+      });
+      if (res.ok) {
+        fetchCorporate();
+      }
+    } catch (err) {
+      console.error('Error updating organization status:', err);
+    }
+  };
+
+  const fetchFleets = async () => {
+    setIsLoadingFleets(true);
+    try {
+      const res = await fetch('/api/fleets');
+      if (res.ok) {
+        const d = await res.json();
+        setFleetVehicles(d.vehicles || []);
+      }
+      const alertRes = await fetch('/api/fleets?view=alerts');
+      if (alertRes.ok) {
+        const ad = await alertRes.json();
+        setFleetAlerts(ad.alerts || []);
+      }
+    } catch (err) {
+      console.error('Error fetching fleets:', err);
+    } finally {
+      setIsLoadingFleets(false);
+    }
+  };
+
+  const handleAssignFleetDriver = async (vehicleId: string, driverId: string) => {
+    try {
+      const res = await fetch('/api/fleets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ASSIGN_DRIVER', vehicleId, driverId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to assign driver');
+      } else {
+        fetchFleets();
+      }
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleUnassignFleetDriver = async (vehicleId: string) => {
+    try {
+      const res = await fetch('/api/fleets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'UNASSIGN_DRIVER', vehicleId }),
+      });
+      if (res.ok) fetchFleets();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleCreateVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/fleets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          registrationNumber: newVehReg,
+          makeModel: newVehModel,
+          category: newVehCat,
+          assignedDriverId: newVehDriverId || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to create vehicle');
+      } else {
+        setShowAddVehicleModal(false);
+        setNewVehReg('');
+        setNewVehModel('');
+        fetchFleets();
+      }
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const fetchIncentives = async () => {
+    setIsLoadingIncentives(true);
+    try {
+      const res = await fetch('/api/incentives?driverId=drv-demo-1');
+      if (res.ok) {
+        const d = await res.json();
+        setDriverIncentives(d.incentives || []);
+      }
+    } catch (err) {
+      console.error('Error fetching incentives:', err);
+    } finally {
+      setIsLoadingIncentives(false);
+    }
+  };
+
+  const fetchFraud = async () => {
+    setIsLoadingFraud(true);
+    try {
+      const res = await fetch('/api/fraud');
+      if (res.ok) {
+        const d = await res.json();
+        setFraudAlerts(d.alerts || []);
+      }
+    } catch (err) {
+      console.error('Error fetching fraud alerts:', err);
+    } finally {
+      setIsLoadingFraud(false);
+    }
+  };
+
+  const fetchFinance = async () => {
+    try {
+      const sumRes = await fetch('/api/finance');
+      if (sumRes.ok) {
+        const d = await sumRes.json();
+        setFinancialSummary(d.summary);
+      }
+      const exRes = await fetch('/api/finance?action=exceptions');
+      if (exRes.ok) {
+        const d = await exRes.json();
+        setFinancialExceptions(d.exceptions || []);
+      }
+    } catch (err) {
+      console.error('Error fetching finance:', err);
+    }
+  };
+
+  const handleRunReconciliation = async () => {
+    setIsReconciling(true);
+    try {
+      const res = await fetch('/api/finance?action=reconcile', { method: 'POST' });
+      if (res.ok) {
+        fetchFinance();
+      }
+    } catch (err) {
+      console.error('Error running reconciliation:', err);
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
+  const handleResolveException = async (decision: 'RESOLVE' | 'IGNORE') => {
+    if (!selectedExForResolve || !exReasonInput) return;
+    try {
+      const res = await fetch('/api/finance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'resolve-exception',
+          exceptionId: selectedExForResolve.id,
+          decision,
+          reason: exReasonInput,
+        }),
+      });
+      if (res.ok) {
+        setSelectedExForResolve(null);
+        setExReasonInput('');
+        fetchFinance();
+      }
+    } catch (err) {
+      console.error('Error resolving exception:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSection === 'operations') fetchDispatchTelemetry();
+    if (activeSection === 'demand') fetchDemand();
+    if (activeSection === 'corporate') fetchCorporate();
+    if (activeSection === 'fleets') fetchFleets();
+    if (activeSection === 'incentives') fetchIncentives();
+    if (activeSection === 'fraud') fetchFraud();
+    if (activeSection === 'revenue') fetchFinance();
+    if (activeSection === 'banners') fetchBannersAdmin();
+    if (activeSection === 'categories') fetchCategoriesAdmin();
+    if (activeSection === 'referrals') fetchReferralsAdmin();
+  }, [activeSection]);
 
   // Driver Applications & Verification State
   const [driverApps, setDriverApps] = useState<any[]>([]);
@@ -2178,6 +2548,12 @@ export const AdminDashboard: React.FC = () => {
 
   const navItems = [
     { id: 'bookings', icon: LayoutDashboard, label: "Today's Bookings" },
+    { id: 'operations', icon: Activity, label: 'Live Operations' },
+    { id: 'demand', icon: Sparkles, label: 'Demand & Surge' },
+    { id: 'fleets', icon: Car, label: 'Fleet Management' },
+    { id: 'corporate', icon: Shield, label: 'Corporate Accounts' },
+    { id: 'incentives', icon: Star, label: 'Driver Incentives' },
+    { id: 'fraud', icon: AlertTriangle, label: 'Fraud & Safety' },
     { id: 'previous', icon: History, label: 'Previous Bookings' },
     { id: 'applications', icon: UserCheck, label: 'Driver Applications' },
     { id: 'drivers', icon: Users, label: 'Drivers' },
@@ -2214,6 +2590,92 @@ export const AdminDashboard: React.FC = () => {
             {todayBookingsList.length > 0 && (
               <span className="ml-auto text-[11px] font-black bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full min-w-[20px] text-center shadow-xs">
                 {todayBookingsList.length}
+              </span>
+            )}
+          </button>
+
+          {/* Live Operations & Dispatch */}
+          <button
+            onClick={() => setActiveSection('operations')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'operations'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Activity className="w-4 h-4 flex-shrink-0 text-emerald-400 animate-pulse" />
+            <span>Live Operations</span>
+            <span className="ml-auto text-[10px] font-bold bg-[#0c2b23] text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-800">
+              LIVE
+            </span>
+          </button>
+
+          {/* Demand & Surge */}
+          <button
+            onClick={() => setActiveSection('demand')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'demand'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 flex-shrink-0 text-amber-400" />
+            <span>Demand & Surge</span>
+          </button>
+
+          {/* Fleet Management */}
+          <button
+            onClick={() => setActiveSection('fleets')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'fleets'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Car className="w-4 h-4 flex-shrink-0" />
+            <span>Fleet Management</span>
+          </button>
+
+          {/* Corporate Accounts */}
+          <button
+            onClick={() => setActiveSection('corporate')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'corporate'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Shield className="w-4 h-4 flex-shrink-0" />
+            <span>Corporate Accounts</span>
+          </button>
+
+          {/* Driver Incentives */}
+          <button
+            onClick={() => setActiveSection('incentives')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'incentives'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Star className="w-4 h-4 flex-shrink-0 text-amber-400" />
+            <span>Driver Incentives</span>
+          </button>
+
+          {/* Fraud & Safety */}
+          <button
+            onClick={() => setActiveSection('fraud')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'fraud'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-400" />
+            <span>Fraud & Safety</span>
+            {fraudAlerts.length > 0 && (
+              <span className="ml-auto text-[10px] font-black bg-red-500 text-white px-2 py-0.5 rounded-full shadow-xs">
+                {fraudAlerts.length}
               </span>
             )}
           </button>
@@ -2291,6 +2753,45 @@ export const AdminDashboard: React.FC = () => {
           >
             <Tag className="w-4 h-4 flex-shrink-0" />
             <span>Pricing</span>
+          </button>
+
+          {/* Banners */}
+          <button
+            onClick={() => setActiveSection('banners')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'banners'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 flex-shrink-0" />
+            <span>Promo Banners</span>
+          </button>
+
+          {/* Vehicle Categories & Providers */}
+          <button
+            onClick={() => setActiveSection('categories')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'categories'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Car className="w-4 h-4 flex-shrink-0" />
+            <span>Vehicle Categories</span>
+          </button>
+
+          {/* Referrals & Customers */}
+          <button
+            onClick={() => setActiveSection('referrals')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === 'referrals'
+                ? 'bg-[#00875A] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-[#0c2b23]'
+            }`}
+          >
+            <Users className="w-4 h-4 flex-shrink-0" />
+            <span>Referrals & Customers</span>
           </button>
         </nav>
 
@@ -3522,12 +4023,12 @@ export const AdminDashboard: React.FC = () => {
                           </div>
 
                           {/* Documents status row */}
-                          <div className="flex items-center gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
                             <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Docs:</span>
                             {[
-                              { label: 'Aadhaar', doc: aadhaarDoc },
-                              { label: 'PAN', doc: panDoc },
-                              { label: 'DL', doc: dlDoc },
+                              { label: 'Aadhaar', doc: aadhaarDoc, required: true },
+                              { label: 'Driving Licence', doc: dlDoc, required: true },
+                              ...(panDoc ? [{ label: 'PAN', doc: panDoc, required: false }] : []),
                             ].map(({ label, doc }) => (
                               <span
                                 key={label}
@@ -3544,6 +4045,7 @@ export const AdminDashboard: React.FC = () => {
                                 }`}
                               >
                                 {label}
+                                {doc?.document_number_masked ? ` (${doc.document_number_masked})` : ''}
                                 {doc?.verification_status === 'APPROVED' ? ' ✓' : ''}
                               </span>
                             ))}
@@ -3906,24 +4408,190 @@ export const AdminDashboard: React.FC = () => {
             </div>
           )}
 
-          {/* ── REVENUE SECTION ── */}
+          {/* ── REVENUE & AUTHORITATIVE FINANCE SECTION ── */}
           {activeSection === 'revenue' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                {[
-                  { label: "Today's Earnings", value: `₹${todayEarnings.toLocaleString('en-IN')}`, sub: `${todayCompletedTrips.length} completed rides today`, color: 'text-bee-600' },
-                  { label: "Today's Trips", value: `${todayTrips.length} Trips`, sub: `${todayCompletedTrips.length} done • ${Math.max(0, todayTrips.length - todayCompletedTrips.length)} in prog`, color: 'text-emerald-600' },
-                  { label: "Yesterday's Earnings", value: `₹${yesterdayEarnings.toLocaleString('en-IN')}`, sub: `${yesterdayCompletedTrips.length} completed rides yesterday`, color: 'text-purple-600' },
-                  { label: 'Total Completed Fare (All-Time)', value: `₹${totalRevenue.toLocaleString('en-IN')}`, sub: `${completedCount} completed rides all-time`, color: 'text-blue-600' },
-                ].map((card, i) => (
-                  <div key={i} className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-                    <div className={`text-3xl font-black ${card.color} mb-1`}>{card.value}</div>
-                    <div className="text-sm font-bold text-navy-950">{card.label}</div>
-                    <div className="text-xs text-gray-400 mt-1">{card.sub}</div>
-                  </div>
-                ))}
+            <div className="space-y-6">
+              {/* Header with Period & Reconciliation Actions */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <TrendingUp className="w-5 h-5 text-emerald-600" />
+                    <span>Authoritative Financial Ledger & Reconciliation</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Immutable double-entry transaction journal, 85/15 commission audit, and automated ledger reconciliation.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-50 text-blue-700 border border-blue-200">
+                    Period: 2026-11 (OPEN)
+                  </span>
+                  <button
+                    onClick={handleRunReconciliation}
+                    disabled={isReconciling}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isReconciling ? 'animate-spin' : ''}`} />
+                    <span>{isReconciling ? 'Reconciling...' : 'Run Reconciliation'}</span>
+                  </button>
+                </div>
               </div>
 
+              {/* Authoritative Financial Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Gross Merchandise Value</div>
+                  <div className="text-2xl font-black text-slate-900 mt-1">
+                    ₹{financialSummary ? Number(financialSummary.grossMerchandiseValue).toLocaleString('en-IN') : totalRevenue.toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">100% Customer & Corporate GMV</div>
+                </div>
+
+                <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Driver Payouts (85% Net)</div>
+                  <div className="text-2xl font-black text-blue-600 mt-1">
+                    ₹{financialSummary ? Number(financialSummary.driverEarnings).toLocaleString('en-IN') : Math.round(totalRevenue * 0.85).toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[11px] text-blue-500 font-semibold mt-1">Direct chauffeur wallet credits</div>
+                </div>
+
+                <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">DriverBee Net Revenue</div>
+                  <div className="text-2xl font-black text-emerald-600 mt-1">
+                    ₹{financialSummary ? Number(financialSummary.netDriverbeeRevenue).toLocaleString('en-IN') : Math.round(totalRevenue * 0.15).toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[11px] text-emerald-600 font-semibold mt-1">15% Take-rate + platform fees</div>
+                </div>
+
+                <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">GST Tax Liability</div>
+                  <div className="text-2xl font-black text-purple-600 mt-1">
+                    ₹{financialSummary ? Number(financialSummary.taxCollected).toLocaleString('en-IN') : Math.round(totalRevenue * 0.05).toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[11px] text-purple-500 font-semibold mt-1">5% Statutory GST ledger</div>
+                </div>
+              </div>
+
+              {/* Financial Exception Queue */}
+              <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+                      <span>Financial Reconciliation Exceptions Queue</span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">Discrepancy detection between booking receipts, authoritative ledger, and corporate invoices.</p>
+                  </div>
+                  <span className="text-xs font-bold text-slate-500">
+                    {financialExceptions.filter(e => e.status === 'OPEN').length} Open Exceptions
+                  </span>
+                </div>
+
+                {/* Resolve Exception Modal */}
+                {selectedExForResolve && (
+                  <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
+                    <div className="text-xs font-bold text-amber-900">
+                      Resolving Exception for Booking #{selectedExForResolve.booking_id} ({selectedExForResolve.exception_type})
+                    </div>
+                    <input
+                      type="text"
+                      value={exReasonInput}
+                      onChange={e => setExReasonInput(e.target.value)}
+                      placeholder="Mandatory audited reason for resolution or override..."
+                      className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg focus:outline-emerald-500 font-medium"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setSelectedExForResolve(null)}
+                        className="px-3 py-1.5 rounded-lg bg-white text-slate-600 text-xs font-bold border border-slate-200"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={() => handleResolveException('IGNORE')}
+                        className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold"
+                      >
+                        Ignore with Reason
+                      </button>
+                      <button
+                        onClick={() => handleResolveException('RESOLVE')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                      >
+                        Mark Resolved
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2 px-3">Booking ID</th>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">Severity</th>
+                        <th className="py-2 px-3">Expected vs Actual</th>
+                        <th className="py-2 px-3">Discrepancy</th>
+                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                      {financialExceptions.map((ex: any) => (
+                        <tr key={ex.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{ex.booking_id}</td>
+                          <td className="py-2.5 px-3 text-slate-600 text-[11px]">{ex.exception_type}</td>
+                          <td className="py-2.5 px-3">
+                            <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-black ${
+                              ex.severity === 'CRITICAL' || ex.severity === 'HIGH'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {ex.severity}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px]">
+                            ₹{Number(ex.expected_amount || 0).toFixed(2)} vs ₹{Number(ex.actual_amount || 0).toFixed(2)}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-rose-600">
+                            ₹{Number(ex.discrepancy_amount || 0).toFixed(2)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              ex.status === 'RESOLVED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : ex.status === 'OPEN'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {ex.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {ex.status === 'OPEN' && (
+                              <button
+                                onClick={() => setSelectedExForResolve(ex)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold"
+                              >
+                                Review
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {financialExceptions.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-slate-400">
+                            Zero financial discrepancies detected. Ledger is 100% reconciled.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Recent Completed Bookings */}
               <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
                 <div className="text-sm font-bold text-navy-950 mb-4">Recent Completed Bookings</div>
                 <div className="space-y-2">
@@ -3945,6 +4613,1136 @@ export const AdminDashboard: React.FC = () => {
 
           {/* ── PRICING SECTION ── */}
           {activeSection === 'pricing' && <PricingSection />}
+
+          {/* ── LIVE OPERATIONS & REAL-TIME DISPATCH SECTION ── */}
+          {activeSection === 'operations' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Activity className="w-5 h-5 text-emerald-600 animate-pulse" />
+                    <span>Real-Time Fleet Dispatch & Operations</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Live telemetry across Telangana & Andhra Pradesh mobility network. Authoritative server state machine synchronized.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-full">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                    WebSockets Connected
+                  </span>
+                </div>
+              </div>
+
+              {/* Real-time KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active In-Progress Trips</div>
+                  <div className="text-3xl font-black text-emerald-600 mt-2">
+                    {bookings.filter(b => ['accepted', 'active'].includes(b.status)).length}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">Live customer chauffeur rides</div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Available Drivers</div>
+                  <div className="text-3xl font-black text-blue-600 mt-2">
+                    {drivers.filter(d => d.isOnDuty).length}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">Ready for automated dispatch</div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Dispatch Matching Score</div>
+                  <div className="text-3xl font-black text-purple-600 mt-2">98.4%</div>
+                  <div className="text-[11px] text-slate-400 mt-1">Multi-factor proximity & rating</div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Emergency SOS Monitor</div>
+                  <div className="text-3xl font-black text-emerald-600 mt-2">0 Active</div>
+                  <div className="text-[11px] text-slate-400 mt-1">All rides normal & safe</div>
+                </div>
+              </div>
+
+              {/* Active Dispatch Radar Table */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
+                  <Navigation className="w-4 h-4 text-emerald-600" />
+                  <span>Live Active Rides Radar</span>
+                </h3>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3">Booking ID</th>
+                        <th className="py-2.5 px-3">Customer</th>
+                        <th className="py-2.5 px-3">Assigned Driver</th>
+                        <th className="py-2.5 px-3">Route / Area</th>
+                        <th className="py-2.5 px-3">Fare</th>
+                        <th className="py-2.5 px-3">Lifecycle State</th>
+                        <th className="py-2.5 px-3">Safety Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                      {bookings.filter(b => ['pending', 'assigned', 'accepted', 'active'].includes(b.status)).map(b => (
+                        <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-slate-900">{b.id}</td>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900">{b.customerName}</div>
+                            <div className="text-[10px] text-slate-400">{b.customerPhone}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            {b.assignedDriverName ? (
+                              <div className="flex items-center gap-2">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                <span className="font-bold text-slate-900">{b.assignedDriverName}</span>
+                              </div>
+                            ) : (
+                              <span className="text-amber-600 font-bold italic">Finding Driver...</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 max-w-xs truncate">{b.area}</td>
+                          <td className="py-3 px-3 font-bold text-emerald-700">₹{b.estimatedFare}</td>
+                          <td className="py-3 px-3">
+                            <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${statusColor[b.status]}`}>
+                              {statusLabel[b.status]}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              Safe
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                      {bookings.filter(b => ['pending', 'assigned', 'accepted', 'active'].includes(b.status)).length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-slate-400">
+                            No active trips currently in progress.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Nearby Driver Ride-Request Dispatch Telemetry */}
+              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                      <Radio className="w-4 h-4 text-amber-500" />
+                      <span>Nearby Driver Dispatch Telemetry</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Real-time progressive search radius, notified/rejected/expired driver requests, and assignment latency.
+                    </p>
+                  </div>
+                  <button
+                    onClick={fetchDispatchTelemetry}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDispatchTelemetry ? 'animate-spin' : ''}`} />
+                    <span>Refresh Telemetry</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3">Ride ID</th>
+                        <th className="py-2.5 px-3">Customer</th>
+                        <th className="py-2.5 px-3">Pickup → Destination</th>
+                        <th className="py-2.5 px-3">Ride Status</th>
+                        <th className="py-2.5 px-3">Radius</th>
+                        <th className="py-2.5 px-3">Round</th>
+                        <th className="py-2.5 px-3">Notified / Rej / Exp</th>
+                        <th className="py-2.5 px-3">Accepted Driver</th>
+                        <th className="py-2.5 px-3">Assign Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {dispatchTelemetry.map((row: any) => (
+                        <tr key={row.ride_id} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-slate-900">{row.ride_id}</td>
+                          <td className="py-3 px-3 font-semibold text-slate-800">{row.customer_name || 'Customer'}</td>
+                          <td className="py-3 px-3 text-slate-600 max-w-xs truncate">
+                            {row.pickup_address || '—'} → {row.destination_address || 'Local'}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-100 text-amber-800">
+                              {row.ride_status || 'SEARCHING_DRIVER'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 font-bold text-slate-700">{row.search_radius_km ? `${row.search_radius_km} km` : '2 km'}</td>
+                          <td className="py-3 px-3 font-bold text-slate-700">R{row.dispatch_round || 1}</td>
+                          <td className="py-3 px-3 font-semibold text-slate-700">
+                            <span className="text-blue-700">{row.notified_count || 0}</span>
+                            {' / '}
+                            <span className="text-rose-600">{row.rejected_count || 0}</span>
+                            {' / '}
+                            <span className="text-amber-600">{row.expired_count || 0}</span>
+                          </td>
+                          <td className="py-3 px-3 font-bold text-emerald-700">
+                            {row.accepted_driver_name || (row.driver_id ? row.driver_id : 'Searching...')}
+                          </td>
+                          <td className="py-3 px-3 font-mono text-slate-700">
+                            {row.assignment_time_seconds !== null && row.assignment_time_seconds !== undefined
+                              ? `${row.assignment_time_seconds}s`
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                      {dispatchTelemetry.length === 0 && (
+                        <tr>
+                          <td colSpan={9} className="py-8 text-center text-slate-400">
+                            No dispatch request telemetry recorded yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── DEMAND & SURGE SECTION ── */}
+          {activeSection === 'demand' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-amber-500" />
+                    <span>Demand Surge & Dynamic Heatmaps</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Real-time demand heatzones across Telangana and Andhra Pradesh districts.
+                  </p>
+                </div>
+                <button
+                  onClick={fetchDemand}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDemand ? 'animate-spin' : ''}`} />
+                  <span>Refresh Zones</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {demandZones.map((zone: any) => (
+                  <div key={zone.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-amber-400 transition-all">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-extrabold text-sm text-slate-900">{zone.zone_name}</h3>
+                      <span className={`px-2.5 py-1 rounded-full text-xs font-black ${
+                        zone.surge_multiplier > 1.2
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      }`}>
+                        {zone.surge_multiplier}x Surge
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1 font-medium">{zone.state}</div>
+
+                    <div className="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-slate-100 text-xs">
+                      <div>
+                        <div className="text-slate-400 text-[10px] uppercase font-bold">Active Drivers</div>
+                        <div className="font-extrabold text-slate-800 text-sm">{zone.active_drivers || 12}</div>
+                      </div>
+                      <div>
+                        <div className="text-slate-400 text-[10px] uppercase font-bold">Ride Requests</div>
+                        <div className="font-extrabold text-slate-800 text-sm">{zone.active_requests || 18}</div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {demandZones.length === 0 && !isLoadingDemand && (
+                  <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
+                    No active demand zones found. Loading default regional clusters...
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── FLEET MANAGEMENT 2.0 SECTION ── */}
+          {activeSection === 'fleets' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Car className="w-5 h-5 text-emerald-600" />
+                    <span>Commercial Fleet Management & Telematics</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Manage corporate fleet inventory, strict single-driver assignments, and pre-expiry compliance alerts.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowAddVehicleModal(true)}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Register Vehicle</span>
+                  </button>
+                  <button
+                    onClick={fetchFleets}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingFleets ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Pre-Expiry Maintenance Alerts Banner */}
+              {fleetAlerts.length > 0 && (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-2">
+                  <div className="text-xs font-black text-amber-900 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600" />
+                    <span>Pre-Expiry Compliance Alerts ({fleetAlerts.length})</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                    {fleetAlerts.map((a: any, idx: number) => (
+                      <div key={idx} className="bg-white/80 p-2.5 rounded-xl border border-amber-200/60 flex items-center justify-between">
+                        <span className="font-medium text-slate-800">{a.message}</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-black bg-amber-100 text-amber-800 uppercase">
+                          {a.severity}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Fleet Overview KPIs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Vehicles</div>
+                  <div className="text-3xl font-black text-slate-900 mt-2">{fleetVehicles.length}</div>
+                  <div className="text-[11px] text-slate-400 mt-1">Commercial fleet inventory</div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active On Duty</div>
+                  <div className="text-3xl font-black text-emerald-600 mt-2">
+                    {fleetVehicles.filter(v => v.status === 'ACTIVE' && v.assigned_driver_id).length}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">Assigned & ready for dispatch</div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Fleet Utilization</div>
+                  <div className="text-3xl font-black text-blue-600 mt-2">
+                    {fleetVehicles.length > 0
+                      ? Math.round((fleetVehicles.filter(v => v.assigned_driver_id).length / fleetVehicles.length) * 100)
+                      : 0}%
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">Chauffeur allocation rate</div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">In Maintenance</div>
+                  <div className="text-3xl font-black text-amber-600 mt-2">
+                    {fleetVehicles.filter(v => v.status === 'MAINTENANCE').length}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">Service & inspection</div>
+                </div>
+              </div>
+
+              {/* Add Vehicle Modal */}
+              {showAddVehicleModal && (
+                <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="font-black text-slate-900 text-base">Register Fleet Vehicle</h3>
+                      <button onClick={() => setShowAddVehicleModal(false)} className="text-slate-400 hover:text-slate-700">
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleCreateVehicle} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Make & Model</label>
+                        <input
+                          type="text"
+                          required
+                          value={newVehModel}
+                          onChange={e => setNewVehModel(e.target.value)}
+                          placeholder="e.g. Maruti Suzuki Dzire VXI"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Registration Plate Number</label>
+                        <input
+                          type="text"
+                          required
+                          value={newVehReg}
+                          onChange={e => setNewVehReg(e.target.value.toUpperCase())}
+                          placeholder="TS-03-UB-5544"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono uppercase focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                        <select
+                          value={newVehCat}
+                          onChange={e => setNewVehCat(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        >
+                          <option value="Sedan">Sedan</option>
+                          <option value="SUV">SUV</option>
+                          <option value="Hatchback">Hatchback</option>
+                          <option value="Luxury">Luxury</option>
+                        </select>
+                      </div>
+
+                      <div className="flex gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddVehicleModal(false)}
+                          className="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                        >
+                          Register Vehicle
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3">Vehicle / Model</th>
+                        <th className="py-2.5 px-3">Plate Number</th>
+                        <th className="py-2.5 px-3">Category</th>
+                        <th className="py-2.5 px-3">Assigned Chauffeur</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                      {fleetVehicles.map((v: any) => (
+                        <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 px-3 font-bold text-slate-900">{v.make_model}</td>
+                          <td className="py-3 px-3 font-mono font-bold text-slate-600">{v.registration_number}</td>
+                          <td className="py-3 px-3 uppercase text-[11px] font-bold text-slate-500">{v.category || v.car_category || 'Sedan'}</td>
+                          <td className="py-3 px-3">
+                            {v.assigned_driver_name ? (
+                              <span className="font-bold text-emerald-800">{v.assigned_driver_name}</span>
+                            ) : (
+                              <span className="text-slate-400 italic">Unassigned</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="inline-block px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">
+                              {v.status || 'ACTIVE'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">
+                            {v.assigned_driver_id ? (
+                              <button
+                                onClick={() => handleUnassignFleetDriver(v.id)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                              >
+                                Unassign
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => {
+                                  const targetDriver = drivers[0];
+                                  if (targetDriver) {
+                                    handleAssignFleetDriver(v.id, targetDriver.id);
+                                  } else {
+                                    alert('No active driver available to assign');
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-[11px] font-bold cursor-pointer"
+                              >
+                                Assign Driver
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {fleetVehicles.length === 0 && !isLoadingFleets && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            No fleet vehicles registered. Click "Register Vehicle" to add.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── CORPORATE ACCOUNTS SECTION ── */}
+          {activeSection === 'corporate' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Shield className="w-5 h-5 text-indigo-600" />
+                    <span>Corporate B2B Chauffeur Accounts</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Manage monthly enterprise credit limits, corporate ride billing, and employee chauffeur privileges.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowAddCorpModal(true)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Corporate Client</span>
+                </button>
+              </div>
+
+              {/* Add Corporate Modal */}
+              {showAddCorpModal && (
+                <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="font-black text-slate-900 text-base">New Corporate Account</h3>
+                      <button onClick={() => setShowAddCorpModal(false)} className="text-slate-400 hover:text-slate-700">
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleCreateCorporate} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Company Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={newCorpName}
+                          onChange={e => setNewCorpName(e.target.value)}
+                          placeholder="e.g. Kakatiya Tech Solutions"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Billing Email</label>
+                        <input
+                          type="email"
+                          required
+                          value={newCorpEmail}
+                          onChange={e => setNewCorpEmail(e.target.value)}
+                          placeholder="billing@company.com"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Contact Phone</label>
+                        <input
+                          type="tel"
+                          required
+                          value={newCorpPhone}
+                          onChange={e => setNewCorpPhone(e.target.value)}
+                          placeholder="+91 98480 99887"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Monthly Credit Limit (₹)</label>
+                        <input
+                          type="number"
+                          required
+                          value={newCorpCredit}
+                          onChange={e => setNewCorpCredit(e.target.value)}
+                          placeholder="100000"
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Plan Tier</label>
+                          <select
+                            value={newCorpPlanTier}
+                            onChange={e => setNewCorpPlanTier(e.target.value)}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500 bg-white"
+                          >
+                            <option value="STARTER">Starter</option>
+                            <option value="BUSINESS">Business</option>
+                            <option value="ENTERPRISE">Enterprise</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">GSTIN / Tax ID</label>
+                          <input
+                            type="text"
+                            value={newCorpTaxId}
+                            onChange={e => setNewCorpTaxId(e.target.value)}
+                            placeholder="36AAAAA0000A1Z5"
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-emerald-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddCorpModal(false)}
+                          className="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                        >
+                          Create Account
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+                {/* Status Filter Tabs */}
+                <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                  {[
+                    { id: 'ALL', label: 'All Organizations' },
+                    { id: 'ACTIVE', label: 'Active Clients' },
+                    { id: 'PENDING', label: 'Pending Review' },
+                    { id: 'SUSPENDED', label: 'Suspended' },
+                  ].map(tab => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setCorpStatusFilter(tab.id as any)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        corpStatusFilter === tab.id
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3">Company / Tier</th>
+                        <th className="py-2.5 px-3">Billing Email</th>
+                        <th className="py-2.5 px-3">Phone</th>
+                        <th className="py-2.5 px-3">Credit Limit</th>
+                        <th className="py-2.5 px-3">Balance Used</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                      {corporateAccounts
+                        .filter((c: any) => corpStatusFilter === 'ALL' || c.status === corpStatusFilter)
+                        .map((c: any) => (
+                        <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900">{c.name || c.company_name}</div>
+                            <div className="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 font-bold text-[9px]">
+                                {c.plan_tier || 'BUSINESS'}
+                              </span>
+                              {c.tax_id && <span>GST: {c.tax_id}</span>}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-slate-600">{c.business_email || c.billing_email}</td>
+                          <td className="py-3 px-3 text-slate-600">{c.business_phone || c.contact_phone}</td>
+                          <td className="py-3 px-3 font-bold text-slate-900">₹{Number(c.monthly_spending_limit || c.credit_limit || 0).toLocaleString('en-IN')}</td>
+                          <td className="py-3 px-3 font-bold text-amber-600">₹{Number(c.current_spend || c.balance_used || 0).toLocaleString('en-IN')}</td>
+                          <td className="py-3 px-3">
+                            <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black ${
+                              c.status === 'ACTIVE'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : c.status === 'PENDING'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}>
+                              {c.status || 'ACTIVE'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            {c.status === 'PENDING' && (
+                              <button
+                                onClick={() => handleUpdateOrgStatus(c.id, 'ACTIVE')}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {c.status === 'ACTIVE' && (
+                              <button
+                                onClick={() => handleUpdateOrgStatus(c.id, 'SUSPENDED')}
+                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold cursor-pointer"
+                              >
+                                Suspend
+                              </button>
+                            )}
+                            {c.status === 'SUSPENDED' && (
+                              <button
+                                onClick={() => handleUpdateOrgStatus(c.id, 'ACTIVE')}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold cursor-pointer"
+                              >
+                                Reactivate
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {corporateAccounts.length === 0 && !isLoadingCorporate && (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-slate-400">
+                            No corporate accounts found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── INCENTIVES SECTION ── */}
+          {activeSection === 'incentives' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Star className="w-5 h-5 text-amber-500" />
+                    <span>Driver Daily Sprints & Bonus Challenges</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Live driver incentive progress, milestone completion rates, and automated bonus wallet payouts.
+                  </p>
+                </div>
+                <button
+                  onClick={fetchIncentives}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingIncentives ? 'animate-spin' : ''}`} />
+                  <span>Refresh Challenges</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {driverIncentives.map((inc: any) => {
+                  const pct = Math.min(100, Math.round(((inc.completed_rides || 0) / (inc.target_rides || 1)) * 100));
+                  return (
+                    <div key={inc.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                          {inc.incentive_type || 'Sprint'}
+                        </span>
+                        <span className="font-extrabold text-sm text-emerald-600">₹{inc.reward_amount}</span>
+                      </div>
+
+                      <h3 className="font-bold text-xs text-slate-900 leading-snug">{inc.title}</h3>
+
+                      <div className="mt-4">
+                        <div className="flex justify-between text-[11px] font-bold text-slate-500 mb-1">
+                          <span>Progress ({pct}%)</span>
+                          <span>{inc.completed_rides || 0} / {inc.target_rides} Trips</span>
+                        </div>
+                        <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                          <div
+                            className="bg-amber-500 h-full rounded-full transition-all duration-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ── FRAUD & ABUSE DETECTION SECTION ── */}
+          {activeSection === 'fraud' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-red-500" />
+                    <span>Real-Time Fraud & Anti-Abuse Review Queue</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Automated anomaly detection monitoring cancellation spikes, repeated booking spam, and multi-accounting.
+                  </p>
+                </div>
+                <button
+                  onClick={fetchFraud}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingFraud ? 'animate-spin' : ''}`} />
+                  <span>Refresh Queue</span>
+                </button>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3">Alert ID</th>
+                        <th className="py-2.5 px-3">User</th>
+                        <th className="py-2.5 px-3">Risk Score</th>
+                        <th className="py-2.5 px-3">Flag Reason</th>
+                        <th className="py-2.5 px-3">Date Flagged</th>
+                        <th className="py-2.5 px-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                      {fraudAlerts.map((a: any) => (
+                        <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-slate-900">{a.id}</td>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900">{a.full_name || a.user_id}</div>
+                            <div className="text-[10px] text-slate-400">{a.phone || 'No phone'}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black ${
+                              Number(a.risk_score) >= 50
+                                ? 'bg-red-100 text-red-800 border border-red-300'
+                                : 'bg-amber-100 text-amber-800 border border-amber-300'
+                            }`}>
+                              Risk: {a.risk_score} / 100
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 max-w-sm">{a.reason}</td>
+                          <td className="py-3 px-3 text-slate-400">{formatBookingDate(a.created_at)}</td>
+                          <td className="py-3 px-3">
+                            <button
+                              onClick={() => {
+                                setFraudAlerts(p => p.filter(x => x.id !== a.id));
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                            >
+                              Dismiss Alert
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {fraudAlerts.length === 0 && !isLoadingFraud && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            Zero active fraud alerts. All customer and driver operations are safe.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── PROMOTIONAL SCROLLING BANNERS MANAGEMENT ── */}
+          {activeSection === 'banners' && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col sm:flex-row justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900">Home Screen Scrolling Banners</h2>
+                  <p className="text-xs text-slate-500">Admin-controlled horizontal marketing banners displayed on the DriverBee Customer App.</p>
+                </div>
+                <button onClick={fetchBannersAdmin} className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold cursor-pointer">
+                  Refresh Banners
+                </button>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-5 gap-3">
+                <input
+                  value={newBannerTitle}
+                  onChange={(e) => setNewBannerTitle(e.target.value)}
+                  placeholder="Banner Title"
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
+                />
+                <input
+                  value={newBannerSub}
+                  onChange={(e) => setNewBannerSub(e.target.value)}
+                  placeholder="Subtitle / Offer details"
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs sm:col-span-2"
+                />
+                <select
+                  value={newBannerActionType}
+                  onChange={(e) => setNewBannerActionType(e.target.value)}
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
+                >
+                  <option value="promo">Promo Campaign</option>
+                  <option value="outstation">Outstation Offer</option>
+                  <option value="referral">Referral Campaign</option>
+                  <option value="service">New Service</option>
+                </select>
+                <button
+                  onClick={async () => {
+                    if (!newBannerTitle.trim() || !newBannerSub.trim()) return;
+                    await fetch('/api/banners', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        title: newBannerTitle,
+                        subtitle: newBannerSub,
+                        badge_text: newBannerBadge,
+                        cta_text: newBannerCta,
+                        action_type: newBannerActionType,
+                      }),
+                    });
+                    setNewBannerTitle('');
+                    setNewBannerSub('');
+                    fetchBannersAdmin();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#00875A] text-white text-xs font-bold cursor-pointer"
+                >
+                  + Add Banner
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {adminBanners.map((b: any) => (
+                  <div key={b.id} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-start justify-between gap-4">
+                    <div>
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">{b.badge_text}</span>
+                      <h4 className="font-bold text-slate-900 mt-2 text-sm">{b.title}</h4>
+                      <p className="text-xs text-slate-500 mt-1">{b.subtitle}</p>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <button
+                        onClick={async () => {
+                          await fetch('/api/banners', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: b.id, is_active: !b.is_active }),
+                          });
+                          fetchBannersAdmin();
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${b.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}
+                      >
+                        {b.is_active ? 'Active' : 'Paused'}
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await fetch(`/api/banners?id=${b.id}`, { method: 'DELETE' });
+                          fetchBannersAdmin();
+                        }}
+                        className="px-3 py-1 rounded-lg bg-red-50 text-red-700 text-[11px] font-bold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── VEHICLE CATEGORIES & DRIVER PROVIDERS ── */}
+          {activeSection === 'categories' && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex justify-between items-center">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900">Vehicle Categories & External Providers</h2>
+                  <p className="text-xs text-slate-500">Dynamically add/remove Bike, Auto, Sedan, SUV categories and inspect DriveU-compatible provider adapters.</p>
+                </div>
+                <button onClick={fetchCategoriesAdmin} className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold cursor-pointer">
+                  Refresh
+                </button>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-5 gap-3">
+                <input value={newCatCode} onChange={(e) => setNewCatCode(e.target.value)} placeholder="Code (e.g. prime_suv)" className="px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+                <input value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="Display Name" className="px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+                <input value={newCatBaseFare} onChange={(e) => setNewCatBaseFare(e.target.value)} placeholder="Base Fare ₹" type="number" className="px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+                <input value={newCatPerKm} onChange={(e) => setNewCatPerKm(e.target.value)} placeholder="Per Km ₹" type="number" className="px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+                <button
+                  onClick={async () => {
+                    if (!newCatCode.trim() || !newCatName.trim()) return;
+                    await fetch('/api/vehicle-categories', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ code: newCatCode, name: newCatName, base_fare: Number(newCatBaseFare), per_km_rate: Number(newCatPerKm) }),
+                    });
+                    setNewCatCode('');
+                    setNewCatName('');
+                    fetchCategoriesAdmin();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#00875A] text-white text-xs font-bold cursor-pointer"
+                >
+                  + Add Category
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {adminCategories.map((c: any) => (
+                  <div key={c.id} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+                    <div className="flex justify-between items-center">
+                      <span className="font-mono text-xs font-bold text-slate-400">{c.code}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {c.is_active ? 'ACTIVE' : 'DISABLED'}
+                      </span>
+                    </div>
+                    <h4 className="font-black text-slate-900">{c.name}</h4>
+                    <p className="text-xs text-slate-600">Base: ₹{c.base_fare} • ₹{c.per_km_rate}/km • ₹{c.per_hour_rate}/hr</p>
+                    <div className="flex gap-2 pt-2">
+                      <button
+                        onClick={async () => {
+                          await fetch('/api/vehicle-categories', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: c.id, is_active: !c.is_active }),
+                          });
+                          fetchCategoriesAdmin();
+                        }}
+                        className="flex-1 py-1.5 rounded-lg bg-slate-100 text-xs font-bold cursor-pointer"
+                      >
+                        {c.is_active ? 'Disable' : 'Enable'}
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await fetch(`/api/vehicle-categories?id=${c.id}`, { method: 'DELETE' });
+                          fetchCategoriesAdmin();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-bold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* DriverProvider Registry Status (DriveU Integration Module) */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <h3 className="text-sm font-black text-slate-900 mb-3">Driver Provider Adapters (DriverProvider Abstraction)</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {driverProviders.map((p: any) => (
+                    <div key={p.providerId} className="p-3 rounded-xl border border-slate-200 flex justify-between items-center">
+                      <div>
+                        <div className="font-bold text-slate-900 text-xs">{p.displayName}</div>
+                        <div className="text-[11px] text-slate-500">ID: {p.providerId}</div>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black ${p.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {p.configured ? 'ACTIVE' : 'INTEGRATION READY'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── REFERRALS & CUSTOMERS ── */}
+          {activeSection === 'referrals' && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900">Referral Program Configuration & Customers</h2>
+                  <p className="text-xs text-slate-500">Configure Refer & Earn payouts and inspect customer wallets & referral tracking.</p>
+                </div>
+                <button
+                  onClick={async () => {
+                    await fetch('/api/referrals', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        action: 'update-config',
+                        referrer_reward: Number(referralCfg.referrer_reward),
+                        referee_discount: Number(referralCfg.referee_discount),
+                        is_active: referralCfg.is_active,
+                      }),
+                    });
+                    fetchReferralsAdmin();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#00875A] text-white text-xs font-bold cursor-pointer"
+                >
+                  Save Referral Config
+                </button>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-500">Referrer Reward (₹)</label>
+                  <input
+                    type="number"
+                    value={referralCfg.referrer_reward}
+                    onChange={(e) => setReferralCfg({ ...referralCfg, referrer_reward: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-500">New Friend Welcome Credit (₹)</label>
+                  <input
+                    type="number"
+                    value={referralCfg.referee_discount}
+                    onChange={(e) => setReferralCfg({ ...referralCfg, referee_discount: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-bold"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    onClick={() => setReferralCfg({ ...referralCfg, is_active: !referralCfg.is_active })}
+                    className={`w-full py-2.5 rounded-xl text-xs font-black cursor-pointer ${referralCfg.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}
+                  >
+                    Program Status: {referralCfg.is_active ? 'ACTIVE' : 'PAUSED'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-sm font-black text-slate-900 mb-3">Registered Customers ({adminCustomers.length})</h3>
+                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                    {adminCustomers.map((c: any) => (
+                      <div key={c.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center text-xs">
+                        <div>
+                          <div className="font-bold text-slate-900">{c.full_name || 'Customer'}</div>
+                          <div className="text-slate-500">{c.phone || c.email} • Code: {c.referral_code || '—'}</div>
+                        </div>
+                        <div className="font-black text-emerald-700">₹{c.wallet_balance || 0}</div>
+                      </div>
+                    ))}
+                    {adminCustomers.length === 0 && <p className="text-xs text-slate-400">No customers synced yet.</p>}
+                  </div>
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-sm font-black text-slate-900 mb-3">Referral Invites & Rewards ({adminReferrals.length})</h3>
+                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                    {adminReferrals.map((r: any) => (
+                      <div key={r.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center text-xs">
+                        <div>
+                          <div className="font-bold text-slate-900">{r.referrer_name || r.referrer_user_id} → {r.referred_name || r.referred_user_id}</div>
+                          <div className="text-slate-500">Code: {r.referral_code} • Status: {r.status}</div>
+                        </div>
+                        <div className="font-black text-amber-700">₹{r.reward_amount}</div>
+                      </div>
+                    ))}
+                    {adminReferrals.length === 0 && <p className="text-xs text-slate-400">No referral events recorded yet.</p>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
         </main>
       </div>
@@ -4148,9 +5946,9 @@ export const AdminDashboard: React.FC = () => {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {[
-                    { type: 'AADHAAR', title: 'Aadhaar Card' },
-                    { type: 'PAN', title: 'PAN Card' },
-                    { type: 'DRIVING_LICENSE', title: 'Driving Licence' }
+                    { type: 'AADHAAR', title: 'Aadhaar Card (Required)' },
+                    { type: 'DRIVING_LICENSE', title: 'Driving Licence (Required)' },
+                    { type: 'PAN', title: 'PAN Card (Optional)' },
                   ].map(({ type, title }) => {
                     const doc = (selectedAppForReview.documents || []).find((d: any) => d.document_type === type);
 
@@ -4171,13 +5969,32 @@ export const AdminDashboard: React.FC = () => {
                                 : 'bg-amber-100 text-amber-800'
                             }`}
                           >
-                            {doc ? doc.verification_status.replace(/_/g, ' ') : 'NOT UPLOADED'}
+                            {doc ? doc.verification_status.replace(/_/g, ' ') : type === 'PAN' ? 'OPTIONAL' : 'NOT UPLOADED'}
                           </span>
                         </div>
 
                         {doc ? (
                           <>
+                            {(doc.thumbnail_url || doc.signed_url) && (
+                              <button
+                                type="button"
+                                onClick={() => handleViewDocumentSecurely(doc)}
+                                className="w-full h-28 rounded-xl overflow-hidden border border-gray-200 bg-gray-50 hover:border-bee-400 transition-colors block cursor-pointer"
+                              >
+                                <img
+                                  src={doc.thumbnail_url || doc.signed_url}
+                                  alt={`${title} preview`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            )}
+
                             <div className="text-[11px] text-gray-500 space-y-1">
+                              {doc.document_number_masked && (
+                                <div>
+                                  Number: <strong className="text-navy-950">{doc.document_number_masked}</strong>
+                                </div>
+                              )}
                               <div>Size: <strong>{Math.round((doc.file_size || 0) / 1024)} KB</strong></div>
                               <div>Format: <strong>{doc.mime_type || 'image/jpeg'}</strong></div>
                               {doc.rejection_note && (

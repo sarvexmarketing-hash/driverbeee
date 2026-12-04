@@ -149,13 +149,13 @@ export const WhyChooseDriverBee: React.FC<WhyProps> = ({ onBookClick }) => {
       {/* Value Proposition Dark Strip matching Screenshot 1 */}
       <View style={styles.darkBanner}>
         <Text style={styles.darkBannerSubtitle}>
-          WARANGAL'S MOST TRUSTED DRIVER NETWORK
+          TELANGANA & ANDHRA PRADESH CHAUFFEUR NETWORK
         </Text>
         <Text style={styles.darkBannerTitle}>
-          Over 20,000+ safe trips completed across Warangal.
+          Over 20,000+ safe trips completed across Telangana & AP.
         </Text>
         <Text style={styles.darkBannerDesc}>
-          Drivers available across Hanamkonda, Kazipet, Subedari, Nakkalagutta, Hunter Road, and Waddepally in under 30 minutes.
+          Verified professional chauffeurs available across Hyderabad, Warangal, Vijayawada, Visakhapatnam, Guntur, and all regional districts in under 30 minutes.
         </Text>
 
         <TouchableOpacity

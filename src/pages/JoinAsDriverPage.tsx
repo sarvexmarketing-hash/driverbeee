@@ -197,7 +197,12 @@ export const JoinAsDriverPage: React.FC = () => {
             sizeKB: Math.round(file.size / 1024),
           },
         };
-        if (updated.aadhaar.file && updated.pan.file && updated.dl.file) {
+        if (
+          updated.aadhaar.file &&
+          updated.aadhaar.documentNumber.trim() &&
+          updated.dl.file &&
+          updated.dl.documentNumber.trim()
+        ) {
           setSubmitError(null);
         }
         return updated;
@@ -207,9 +212,8 @@ export const JoinAsDriverPage: React.FC = () => {
   };
 
   const missingDocsList = [
-    !docs.aadhaar.file && 'Aadhaar Card',
-    !docs.pan.file && 'PAN Card',
-    !docs.dl.file && 'Driving Licence',
+    (!docs.aadhaar.file || !docs.aadhaar.documentNumber.trim()) && 'Aadhaar Card (Number & Photo)',
+    (!docs.dl.file || !docs.dl.documentNumber.trim()) && 'Driving Licence (Number & Photo)',
   ].filter(Boolean) as string[];
   const allDocsUploaded = missingDocsList.length === 0;
 
@@ -221,8 +225,13 @@ export const JoinAsDriverPage: React.FC = () => {
       return;
     }
 
-    if (!docs.aadhaar.base64 || !docs.pan.base64 || !docs.dl.base64) {
-      setSubmitError('All 3 identity documents (Aadhaar, PAN, and Driving Licence) are mandatory.');
+    if (
+      !docs.aadhaar.base64 ||
+      !docs.aadhaar.documentNumber.trim() ||
+      !docs.dl.base64 ||
+      !docs.dl.documentNumber.trim()
+    ) {
+      setSubmitError('Aadhaar Card and Driving Licence (both number and photo) are mandatory.');
       setStep(4);
       return;
     }
@@ -312,6 +321,7 @@ export const JoinAsDriverPage: React.FC = () => {
 
       for (const item of docConfigs) {
         const docState = docs[item.key];
+        if (!docState.base64) continue;
         try {
           const uploadRes = await fetch('/api/driver-applications/upload-document', {
             method: 'POST',
@@ -1052,10 +1062,10 @@ export const JoinAsDriverPage: React.FC = () => {
                        <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
                        <div>
                          <div className="font-black text-rose-900 text-xs sm:text-sm">
-                           All 3 Documents Required to Continue
+                           Mandatory Verification Documents Required
                          </div>
                          <div className="text-rose-700 mt-0.5 text-[11.5px] leading-relaxed">
-                           You cannot proceed to the next step without uploading all 3 identification documents. Please upload your <strong>{missingDocsList.join(', ')}</strong> below.
+                           You cannot proceed without submitting your Aadhaar Card and Driving Licence. Please complete: <strong>{missingDocsList.join(', ')}</strong> below.
                          </div>
                        </div>
                      </div>
@@ -1063,13 +1073,35 @@ export const JoinAsDriverPage: React.FC = () => {
 
                    {/* Document Upload Cards */}
                    {[
-                     { key: 'aadhaar' as const, label: 'Aadhaar Card', sub: 'Front side with clear name and photo', icon: '🪪' },
-                     { key: 'pan' as const, label: 'PAN Card', sub: 'Government PAN card', icon: '💳' },
-                     { key: 'dl' as const, label: 'Driving Licence', sub: 'Valid LMV commercial/private licence', icon: '🚗' },
+                     {
+                       key: 'aadhaar' as const,
+                       label: 'Aadhaar Card',
+                       sub: 'Front side with clear name and photo',
+                       icon: '🪪',
+                       required: true,
+                       placeholder: '12-digit Aadhaar Number (e.g. 4512 8890 1234)',
+                     },
+                     {
+                       key: 'dl' as const,
+                       label: 'Driving Licence',
+                       sub: 'Valid LMV commercial/private licence',
+                       icon: '🚗',
+                       required: true,
+                       placeholder: 'DL Number (e.g. TS03-2018-0041234)',
+                     },
+                     {
+                       key: 'pan' as const,
+                       label: 'PAN Card',
+                       sub: 'Optional government PAN card',
+                       icon: '💳',
+                       required: false,
+                       placeholder: 'PAN Number (optional, e.g. ABCDE1234F)',
+                     },
                    ].map((item) => {
                      const docState = docs[item.key];
                      const isUploaded = Boolean(docState.file);
-                     const isMissing = step4Attempted && !isUploaded;
+                     const hasDocNum = Boolean(docState.documentNumber.trim());
+                     const isMissing = item.required && step4Attempted && (!isUploaded || !hasDocNum);
 
                      return (
                        <div
@@ -1077,7 +1109,7 @@ export const JoinAsDriverPage: React.FC = () => {
                          className={`p-4 bg-white border rounded-2xl space-y-3 transition-all ${
                            isMissing
                              ? 'border-rose-300 ring-2 ring-rose-400/30 bg-rose-50/20 shadow-xs'
-                             : isUploaded
+                             : isUploaded && (!item.required || hasDocNum)
                              ? 'border-emerald-200 bg-emerald-50/10 shadow-2xs'
                              : 'border-navy-200 shadow-2xs'
                          }`}
@@ -1088,7 +1120,11 @@ export const JoinAsDriverPage: React.FC = () => {
                              <div>
                                <div className="text-xs font-bold text-navy-950 flex items-center gap-1.5">
                                  <span>{item.label}</span>
-                                 <span className="text-rose-500 font-extrabold">*</span>
+                                 {item.required ? (
+                                   <span className="text-rose-500 font-extrabold">*</span>
+                                 ) : (
+                                   <span className="text-[10px] font-semibold text-navy-400">(Optional)</span>
+                                 )}
                                </div>
                                <div className="text-[11px] text-navy-500">{item.sub}</div>
                              </div>
@@ -1101,14 +1137,33 @@ export const JoinAsDriverPage: React.FC = () => {
                            ) : isMissing ? (
                              <span className="text-[11px] font-black text-rose-700 bg-rose-100 border border-rose-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
                                <AlertCircle className="w-3 h-3 text-rose-600" />
-                               Upload Required
+                               Required
                              </span>
-                           ) : (
+                           ) : item.required ? (
                              <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                                Required
                              </span>
+                           ) : (
+                             <span className="text-[11px] font-semibold text-gray-500 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
+                               Optional
+                             </span>
                            )}
                          </div>
+
+                         {/* Document Number Input */}
+                         <input
+                           type="text"
+                           placeholder={item.placeholder}
+                           value={docState.documentNumber}
+                           onChange={(e) => {
+                             const val = e.target.value;
+                             setDocs((prev) => ({
+                               ...prev,
+                               [item.key]: { ...prev[item.key], documentNumber: val },
+                             }));
+                           }}
+                           className="w-full px-3 py-2 bg-navy-50/40 border border-navy-200 rounded-xl text-xs font-bold text-navy-950 focus:outline-none focus:border-bee-500 focus:bg-white"
+                         />
 
                          {/* Preview and Upload Action */}
                          <div className="flex items-center gap-3">
@@ -1205,7 +1260,10 @@ export const JoinAsDriverPage: React.FC = () => {
                     </div>
                     <div className="flex justify-between text-navy-600">
                       <span>Attached Documents:</span>
-                      <strong className="text-emerald-700">Aadhaar, PAN, Driving Licence (3/3)</strong>
+                      <strong className="text-emerald-700">
+                        Aadhaar ({docs.aadhaar.documentNumber || 'Ready'}), Driving Licence ({docs.dl.documentNumber || 'Ready'})
+                        {docs.pan.file ? ', PAN' : ''}
+                      </strong>
                     </div>
                   </div>
 
@@ -1251,7 +1309,7 @@ export const JoinAsDriverPage: React.FC = () => {
                       if (step === 4) {
                         setStep4Attempted(true);
                         if (!allDocsUploaded) {
-                          setSubmitError(`Please upload all 3 required identity documents (${missingDocsList.join(', ')}) to continue.`);
+                          setSubmitError(`Please submit required verification details (${missingDocsList.join(', ')}) to continue.`);
                           return; // STRICTLY STOPS NAVIGATION
                         }
                       }

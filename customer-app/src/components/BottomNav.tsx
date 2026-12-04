@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Home, Clock, User } from 'lucide-react-native';
-import { COLORS } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 
 interface BottomNavProps {
@@ -40,8 +39,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               <View style={styles.iconContainer}>
                 <Icon
                   size={20}
-                  color={isSelected ? '#070B14' : '#64748B'}
-                  strokeWidth={isSelected ? 2.4 : 1.8}
+                  color={isSelected ? '#0A0A0A' : '#737373'}
+                  strokeWidth={isSelected ? 2.4 : 1.7}
                 />
                 {tab.id === 'bookings' && activeCount > 0 && (
                   <View style={styles.badge}>
@@ -67,14 +66,9 @@ const styles = StyleSheet.create({
   navBar: {
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: '#E5E5E5',
     paddingTop: 8,
-    paddingBottom: 22,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 6,
+    paddingBottom: 20,
   },
   navContainer: {
     flexDirection: 'row',
@@ -88,7 +82,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 2,
-    minWidth: 70,
+    minWidth: 72,
   },
   iconContainer: {
     position: 'relative',
@@ -96,20 +90,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '500',
+    color: '#737373',
     marginTop: 4,
   },
   tabLabelActive: {
-    color: '#070B14',
-    fontWeight: '800',
+    color: '#0A0A0A',
+    fontWeight: '700',
   },
   badge: {
     position: 'absolute',
     top: -4,
     right: -8,
-    backgroundColor: '#E89218',
+    backgroundColor: '#FBBF24',
     borderRadius: 8,
     minWidth: 15,
     height: 15,
@@ -118,17 +112,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   badgeText: {
-    color: '#FFFFFF',
-    fontSize: 8.5,
+    color: '#0A0A0A',
+    fontSize: 9,
     fontWeight: '900',
   },
   userActiveDot: {
     position: 'absolute',
     top: -1,
-    right: -2,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    right: -3,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
     backgroundColor: '#10B981',
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
   },
 });

@@ -5,10 +5,14 @@ import {
   requestResubmission,
   updateDocumentVerification,
   getSecureDocumentViewUrl,
-  ApplicationStatus,
+  type ApplicationStatus,
 } from '../../src/services/driverOnboarding.service.ts';
+import { enforceRole } from '../../src/services/authMiddleware.ts';
 
 export default async function handler(req: any, res: any) {
+  const auth = enforceRole(req, res, ['admin']);
+  if (!auth.authorized) return;
+
   const method = req.method || 'GET';
 
   const sendJson = (status: number, data: any) => {

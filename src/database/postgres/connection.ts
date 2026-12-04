@@ -59,14 +59,35 @@ export async function getPostgresPool(): Promise<any> {
 
   // Zero-config in-memory PostgreSQL instance using pg-mem for local development and testing
   try {
-    const { newDb } = await import('pg-mem');
+    const { newDb, DataType } = await import('pg-mem');
     const db = newDb();
 
-    // Register PostgreSQL extensions & helper functions if needed by pg-mem
+    // Register PostgreSQL extensions & math helper functions for geospatial SQL in pg-mem
     db.public.registerFunction({
       name: 'current_database',
       implementation: () => 'driverbee_production',
     });
+    const mathDefs: Array<{ name: string; args: any[]; implementation: (...args: any[]) => number }> = [
+      { name: 'radians', args: [DataType.float], implementation: (deg: number) => (Number(deg) * Math.PI) / 180 },
+      { name: 'sin', args: [DataType.float], implementation: (x: number) => Math.sin(Number(x)) },
+      { name: 'cos', args: [DataType.float], implementation: (x: number) => Math.cos(Number(x)) },
+      {
+        name: 'acos',
+        args: [DataType.float],
+        implementation: (x: number) => Math.acos(Math.max(-1, Math.min(1, Number(x)))),
+      },
+      { name: 'least', args: [DataType.float, DataType.float], implementation: (a: number, b: number) => Math.min(Number(a), Number(b)) },
+    ];
+    for (const fn of mathDefs) {
+      try {
+        db.public.registerFunction({
+          name: fn.name,
+          args: fn.args,
+          returns: DataType.float,
+          implementation: fn.implementation,
+        });
+      } catch {}
+    }
 
     const pgAdapter = db.adapters.createPg();
     const pool = new pgAdapter.Pool();

@@ -19,14 +19,38 @@ interface LocationModalProps {
 }
 
 const AVAILABLE_CITIES = [
+  // Telangana Hubs
+  { name: 'Hyderabad, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
   { name: 'Warangal, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
   { name: 'Hanamkonda, Warangal', isOperating: true, tag: 'ACTIVE DISPATCH' },
   { name: 'Kazipet, Warangal', isOperating: true, tag: 'ACTIVE DISPATCH' },
-  { name: 'Hyderabad, Telangana', isOperating: false, tag: 'COMING SOON' },
-  { name: 'Karimnagar, Telangana', isOperating: false, tag: 'COMING SOON' },
-  { name: 'Khammam, Telangana', isOperating: false, tag: 'COMING SOON' },
-  { name: 'Vijayawada, Andhra Pradesh', isOperating: false, tag: 'COMING SOON' },
-  { name: 'Visakhapatnam, Andhra Pradesh', isOperating: false, tag: 'COMING SOON' },
+  { name: 'Karimnagar, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Khammam, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Nizamabad, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Mahbubnagar, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Nalgonda, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Siddipet, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Ramagundam, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Suryapet, Telangana', isOperating: true, tag: 'ACTIVE DISPATCH' },
+
+  // Andhra Pradesh Hubs
+  { name: 'Vijayawada, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Visakhapatnam, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Guntur, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Tirupati, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Nellore, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Kurnool, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Rajahmundry, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Kakinada, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Kadapa, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Anantapur, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Eluru, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+  { name: 'Ongole, Andhra Pradesh', isOperating: true, tag: 'ACTIVE DISPATCH' },
+
+  // Neighboring Out-of-State Expansion
+  { name: 'Bengaluru, Karnataka', isOperating: false, tag: 'COMING SOON' },
+  { name: 'Chennai, Tamil Nadu', isOperating: false, tag: 'COMING SOON' },
+  { name: 'Mumbai, Maharashtra', isOperating: false, tag: 'COMING SOON' },
 ];
 
 export const LocationModal: React.FC<LocationModalProps> = ({
@@ -65,7 +89,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.gpsTitle}>Use Current GPS Location</Text>
-              <Text style={styles.gpsSub}>Accurate to 60km Warangal operating radius</Text>
+              <Text style={styles.gpsSub}>Active across Telangana & Andhra Pradesh</Text>
             </View>
           </TouchableOpacity>
 

@@ -1,4 +1,4 @@
-export type TripType = 'city' | 'outside' | 'intercity' | 'oneway';
+export type TripType = 'airport' | 'city' | 'outside' | 'intercity' | 'oneway';
 
 export type DurationOption = 1 | 2 | 4 | 6 | 8;
 
@@ -40,6 +40,8 @@ export interface BookingState {
   outstationPrice?: number;
   oneWayDays?: number;
   oneWayMode?: 'hours' | 'days';
+  pickupAddress?: string;
+  dropAddress?: string;
 }
 
 export interface Driver {
