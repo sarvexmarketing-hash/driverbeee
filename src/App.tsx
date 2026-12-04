@@ -15,6 +15,7 @@ import { useAuth } from './context/AuthContext';
 
 // Asynchronously load below-the-fold content and heavy modals to slash initial bundle size and eliminate TBT
 const HowItWorks = lazy(() => import('./components/HowItWorks').then(m => ({ default: m.HowItWorks })));
+const FoundersSection = lazy(() => import('./components/FoundersSection').then(m => ({ default: m.FoundersSection })));
 const CustomerStories = lazy(() => import('./components/CustomerStories').then(m => ({ default: m.CustomerStories })));
 const FaqSection = lazy(() => import('./components/FaqSection').then(m => ({ default: m.FaqSection })));
 const Footer = lazy(() => import('./components/Footer').then(m => ({ default: m.Footer })));
@@ -382,6 +383,13 @@ export const App: React.FC = () => {
 
         <Suspense fallback={<div className="min-h-[400px] w-full" />}>
           <HowItWorks 
+            onBookClick={() => {
+              const el = document.getElementById('booking-card-section');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            }} 
+          />
+
+          <FoundersSection 
             onBookClick={() => {
               const el = document.getElementById('booking-card-section');
               el?.scrollIntoView({ behavior: 'smooth' });

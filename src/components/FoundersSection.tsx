@@ -5,10 +5,8 @@ import {
   ShieldCheck, 
   Heart, 
   Sparkles, 
-  Linkedin, 
   Mail, 
   Phone,
-  Award, 
   CheckCircle2,
   TrendingUp,
   MapPin,
@@ -19,7 +17,7 @@ interface FoundersSectionProps {
   onBookClick?: () => void;
 }
 
-export const FoundersSection: React.FC<FoundersSectionProps> = ({ onBookClick }) => {
+export const FoundersSection: React.FC<FoundersSectionProps> = () => {
   const navigate = useNavigate();
 
   return (
@@ -61,12 +59,15 @@ export const FoundersSection: React.FC<FoundersSectionProps> = ({ onBookClick })
                 <div className="absolute -inset-2 bg-gradient-to-tr from-bee-500/30 via-amber-400/20 to-blue-600/20 rounded-[36px] blur-xl opacity-75 group-hover:opacity-100 transition duration-500" />
                 
                 {/* Image Container */}
-                <div className="relative rounded-[32px] overflow-hidden border-4 border-white shadow-2xl bg-navy-50 aspect-square">
+                <div className="relative rounded-[32px] overflow-hidden border-4 border-white shadow-2xl bg-white aspect-square">
                   <img
                     src="/viswa-teja.jpg"
                     alt="Mr. Viswa Teja - Founder of DriverBee"
+                    width={360}
+                    height={360}
                     className="w-full h-full object-cover object-top transform group-hover:scale-105 transition-transform duration-700 ease-out"
                     loading="lazy"
+                    decoding="async"
                   />
 
                   {/* Gradient Overlay for Tag */}
